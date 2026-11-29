@@ -127,59 +127,203 @@ export function Library({
 	const { items, failed, load, shown, count, sortControl } =
 		useLibraryList<Album>(url, refreshKey, query);
 	const title = state ? (TITLES[state] ?? state) : "Albums";
-
-	const body = libraryState(
-		items,
-		failed,
-		shown.length,
-		query,
-		title.toLowerCase(),
-		load,
-	) ?? (
-		<table className="rows compact library-table sticky-head">
-			<colgroup>
-				<col className="c-cover" />
-				<col className="c-artist" />
-				<col />
-				{!state && <col className="c-state" />}
-			</colgroup>
-			<thead>
-				<tr>
-					<th scope="col">
-						<span className="sr-only">Cover</span>
-					</th>
-					<th scope="col">Artist</th>
-					<th scope="col">Title</th>
-					{!state && <th scope="col">State</th>}
-				</tr>
-			</thead>
-			<tbody>
-				{shown.map((a) => (
-					<tr key={a.id}>
-						<Cover
-							id={a.id}
-							hasArt={a.has_art}
-							spotifyId={a.spotify_id}
-							size={24}
-						/>
-						<td className="cell-primary">{a.artist}</td>
-						<td className="cell-secondary">{a.title}</td>
-						{/* The state is redundant in a single-state view (Owned/Dismissed); only show it
-                in a mixed list. */}
-						{!state && (
-							<td className="cell-meta">{a.owned ? "owned" : a.state}</td>
-						)}
-					</tr>
-				))}
-			</tbody>
-		</table>
+	const [saved, setSaved] = useState<Set<string> | null>(null);
+	const [savedOnly, setSavedOnly] = useState(false);
+	const [selected, setSelected] = useState<Set<number>>(new Set());
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState("");
+	const visible = savedOnly
+		? shown.filter((a) => a.spotify_id && saved?.has(a.spotify_id))
+		: shown;
+	const chosen = visible.filter(
+		(a) => selected.has(a.id) && a.spotify_id && saved?.has(a.spotify_id),
 	);
+	const loadSaved = async () => {
+		setBusy(true);
+		setError("");
+		try {
+			setSaved(new Set(await fetchJson<string[]>("/dismissed/spotify-saved")));
+			setSavedOnly(true);
+			setSelected(new Set());
+		} catch {
+			setError(
+				"Could not load Spotify saves. Check your connection and try again.",
+			);
+		} finally {
+			setBusy(false);
+		}
+	};
+	const unsave = async () => {
+		if (
+			!window.confirm(`Unsave ${chosen.length} selected albums from Spotify?`)
+		)
+			return;
+		setBusy(true);
+		setError("");
+		try {
+			const r = await fetch("/dismissed/spotify-unsave", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ album_ids: chosen.map((a) => a.id) }),
+			});
+			if (!r.ok) throw new Error();
+			setSelected(new Set());
+			setSaved(new Set(await fetchJson<string[]>("/dismissed/spotify-saved")));
+		} catch {
+			setError(
+				"Could not finish unsaving. Refresh Spotify saves and try again.",
+			);
+			setSaved(null);
+			setSavedOnly(false);
+			setSelected(new Set());
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const body =
+		savedOnly && items && visible.length === 0 && !query ? (
+			<EmptyState title="No dismissed albums are saved on Spotify." />
+		) : (
+			(libraryState(
+				items,
+				failed,
+				visible.length,
+				query,
+				title.toLowerCase(),
+				load,
+			) ?? (
+				<table
+					className={`rows compact library-table sticky-head${savedOnly ? " spotify-select-table" : ""}`}
+				>
+					<colgroup>
+						{savedOnly && <col />}
+						<col className="c-cover" />
+						<col className="c-artist" />
+						<col />
+						{!state && <col className="c-state" />}
+					</colgroup>
+					<thead>
+						<tr>
+							{savedOnly && (
+								<th>
+									<input
+										type="checkbox"
+										aria-label="Select all visible albums"
+										checked={
+											visible.length > 0 && chosen.length === visible.length
+										}
+										onChange={(e) =>
+											setSelected(
+												e.target.checked
+													? new Set(visible.map((a) => a.id))
+													: new Set(),
+											)
+										}
+									/>
+								</th>
+							)}
+							<th scope="col">
+								<span className="sr-only">Cover</span>
+							</th>
+							<th scope="col">Artist</th>
+							<th scope="col">Title</th>
+							{!state && <th scope="col">State</th>}
+						</tr>
+					</thead>
+					<tbody>
+						{visible.map((a) => (
+							<tr key={a.id}>
+								{savedOnly && (
+									<td className="cell-check">
+										<input
+											type="checkbox"
+											aria-label={`Select ${a.artist} — ${a.title}`}
+											checked={selected.has(a.id)}
+											onChange={(e) =>
+												setSelected((prev) => {
+													const next = new Set(prev);
+													if (e.target.checked) next.add(a.id);
+													else next.delete(a.id);
+													return next;
+												})
+											}
+										/>
+									</td>
+								)}
+								<Cover
+									id={a.id}
+									hasArt={a.has_art}
+									spotifyId={a.spotify_id}
+									size={24}
+								/>
+								<td className="cell-primary">{a.artist}</td>
+								<td className="cell-secondary">{a.title}</td>
+								{/* The state is redundant in a single-state view (Owned/Dismissed); only show it
+                in a mixed list. */}
+								{!state && (
+									<td className="cell-meta">{a.owned ? "owned" : a.state}</td>
+								)}
+							</tr>
+						))}
+					</tbody>
+				</table>
+			))
+		);
 
 	return (
 		<>
-			<PageHeader title={title} count={count} filter={<FilterBox />}>
+			<PageHeader
+				title={title}
+				count={savedOnly ? visible.length : count}
+				filter={<FilterBox />}
+			>
 				{sortControl}
 			</PageHeader>
+			{state === "dismissed" && (
+				<div className="sort-control">
+					<button
+						type="button"
+						disabled={busy}
+						onClick={() => {
+							if (savedOnly) {
+								setSavedOnly(false);
+								setSelected(new Set());
+							} else void loadSaved();
+						}}
+					>
+						{savedOnly ? "Show all dismissed" : "Saved on Spotify"}
+					</button>
+					{savedOnly && (
+						<button
+							type="button"
+							disabled={busy || !visible.length}
+							onClick={() =>
+								setSelected(
+									chosen.length === visible.length
+										? new Set()
+										: new Set(visible.map((a) => a.id)),
+								)
+							}
+						>
+							{chosen.length === visible.length && visible.length
+								? "Clear selection"
+								: "Select all shown"}
+						</button>
+					)}
+					{savedOnly && (
+						<button
+							type="button"
+							disabled={busy || !chosen.length}
+							onClick={unsave}
+						>
+							Unsave {chosen.length} from Spotify
+						</button>
+					)}
+					{busy && <span>Contacting Spotify…</span>}
+				</div>
+			)}
+			{error && <p role="alert">{error}</p>}
 			{body}
 		</>
 	);
