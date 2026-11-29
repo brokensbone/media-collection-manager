@@ -80,6 +80,13 @@
 		font-size: var(--fs-meta);
 		color: var(--muted);
 	}
+	table.library-table.spotify-select-table tr {
+		grid-template-columns: 26px 24px 1fr;
+		grid-template-areas: "check cover primary" "check cover secondary";
+	}
+	table.spotify-select-table .cell-check {
+		grid-area: check;
+	}
 }
 
 /* ---------- Crates ---------- */

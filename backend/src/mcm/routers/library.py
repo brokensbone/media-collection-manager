@@ -1,9 +1,57 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel
 
 from ..adapters.album_repo import AlbumSummary
+from ..adapters.spotify_api import HttpxSpotifyApiClient
 from ..library_assist import OwnedAlbum
+from ..ports.spotify import ReauthRequired
 
 router = APIRouter(tags=["library"])
+
+
+def _spotify(request: Request) -> tuple[HttpxSpotifyApiClient, str]:
+    settings = request.app.state.settings
+    try:
+        token = request.app.state.auth_service.valid_access_token()
+    except ReauthRequired as exc:
+        raise HTTPException(status_code=401, detail="Reconnect Spotify first.") from exc
+    return HttpxSpotifyApiClient(
+        settings.spotify_api_url, settings.art_target_px, settings.spotify_market
+    ), token
+
+
+@router.get("/dismissed/spotify-saved")
+def dismissed_spotify_saved(request: Request) -> list[str]:
+    api, token = _spotify(request)
+    return [album.spotify_id for album in api.saved_albums(token)]
+
+
+class UnsaveRequest(BaseModel):
+    album_ids: list[int]
+
+
+@router.post("/dismissed/spotify-unsave")
+def unsave_dismissed(body: UnsaveRequest, request: Request) -> dict[str, list[int]]:
+    albums = {a.id: a for a in request.app.state.album_repo.list_albums("dismissed")}
+    if not body.album_ids or any(
+        i not in albums or not albums[i].spotify_id for i in body.album_ids
+    ):
+        raise HTTPException(status_code=400, detail="Select dismissed albums with Spotify IDs.")
+    api, token = _spotify(request)
+    saved = {a.spotify_id for a in api.saved_albums(token)}
+    ids = list(dict.fromkeys(i for i in body.album_ids if albums[i].spotify_id in saved))
+    completed: list[int] = []
+    for start in range(0, len(ids), 50):
+        batch = ids[start : start + 50]
+        try:
+            api.unsave_albums(token, [albums[i].spotify_id for i in batch])
+        except Exception as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Spotify unsave failed after {len(completed)} albums. Refresh and retry.",
+            ) from exc
+        completed.extend(batch)
+    return {"unsaved": completed}
 
 
 @router.get("/albums")

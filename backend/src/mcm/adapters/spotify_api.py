@@ -88,6 +88,15 @@ class HttpxSpotifyApiClient:
         )
         resp.raise_for_status()
 
+    def unsave_albums(self, access_token: str, spotify_album_ids: list[str]) -> None:
+        resp = httpx.delete(
+            f"{self._api_url}/me/albums",
+            headers={"Authorization": f"Bearer {access_token}"},
+            params={"ids": ",".join(spotify_album_ids)},
+            timeout=30,
+        )
+        resp.raise_for_status()
+
     def recently_played(self, access_token: str) -> list[Play]:
         """The last ~50 plays (SPEC §4a). No deep history exists; we accumulate over time."""
         headers = {"Authorization": f"Bearer {access_token}"}
