@@ -14,6 +14,7 @@ import { NAV_LABELS, Nav, type NavKey } from "./Nav";
 import { Overview } from "./Overview";
 import { Owned } from "./Owned";
 import { Radio } from "./Radio";
+import { Ranking } from "./Ranking";
 import { Releases } from "./Releases";
 import { Shortcuts } from "./Shortcuts";
 import { useScrollMemory } from "./scrollMemory";
@@ -35,6 +36,7 @@ const VIEWS = new Set<string>([
 	"dismissed",
 	"crates",
 	"radio",
+	"ranking",
 	"transmission",
 	"activity",
 	"guide",
@@ -118,6 +120,7 @@ export default function App() {
 				onSelectDate={(d) => setHashPath(`radio/${d}`)}
 			/>
 		),
+		ranking: () => <Ranking />,
 		transmission: () => <Transmission />,
 		activity: () => <Activity />,
 		guide: () => <Guide />,
