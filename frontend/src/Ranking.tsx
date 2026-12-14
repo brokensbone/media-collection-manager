@@ -1,9 +1,107 @@
+import {
+	closestCenter,
+	DndContext,
+	type DragEndEvent,
+	KeyboardSensor,
+	MouseSensor,
+	TouchSensor,
+	useSensor,
+	useSensors,
+} from "@dnd-kit/core";
+import {
+	arrayMove,
+	SortableContext,
+	sortableKeyboardCoordinates,
+	useSortable,
+	verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useEffect, useState } from "react";
 import { fetchJson } from "./api";
 import { useHashParam } from "./hashState";
 
 type Album = { id: string; artist: string; title: string };
 type Ranking = { year: number; list_length: number; albums: Album[] };
+const alphabetical = (a: Album, b: Album) =>
+	a.artist.localeCompare(b.artist) ||
+	a.title.localeCompare(b.title) ||
+	a.id.localeCompare(b.id);
+
+function AlbumRow({
+	album,
+	index,
+	ranked,
+	onMove,
+	onAdd,
+}: {
+	album: Album;
+	index: number;
+	ranked: boolean;
+	onMove: (delta: number) => void;
+	onAdd: () => void;
+}) {
+	const {
+		attributes,
+		listeners,
+		setNodeRef,
+		setActivatorNodeRef,
+		transform,
+		transition,
+		isDragging,
+	} = useSortable({ id: album.id });
+	return (
+		<li
+			ref={setNodeRef}
+			style={{
+				transform: CSS.Transform.toString(transform),
+				transition,
+				opacity: isDragging ? 0.5 : 1,
+				padding: "0.5em",
+				borderBottom: "1px solid #777",
+				listStyle: ranked ? "decimal" : "none",
+			}}
+		>
+			<button
+				ref={setActivatorNodeRef}
+				type="button"
+				aria-label={`Drag ${album.title}`}
+				style={{ touchAction: "none", cursor: "grab" }}
+				{...attributes}
+				{...listeners}
+			>
+				☰
+			</button>{" "}
+			<strong>{album.artist}</strong> — {album.title}{" "}
+			{ranked ? (
+				<>
+					<button
+						type="button"
+						disabled={index === 0}
+						aria-label={`Move ${album.title} up`}
+						onClick={() => onMove(-1)}
+					>
+						↑
+					</button>{" "}
+					<button
+						type="button"
+						aria-label={`Move ${album.title} down`}
+						onClick={() => onMove(1)}
+					>
+						↓
+					</button>
+				</>
+			) : (
+				<button
+					type="button"
+					onClick={onAdd}
+					aria-label={`Add ${album.title} to ranking`}
+				>
+					Add to top
+				</button>
+			)}
+		</li>
+	);
+}
 
 export function Ranking() {
 	const [param, setParam] = useHashParam("year");
@@ -12,10 +110,18 @@ export function Ranking() {
 	const [albums, setAlbums] = useState<Album[]>([]);
 	const [length, setLength] = useState(20);
 	const [status, setStatus] = useState("");
-	const [dragged, setDragged] = useState<string | null>(null);
+	const sensors = useSensors(
+		useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+		useSensor(TouchSensor, {
+			activationConstraint: { delay: 180, tolerance: 8 },
+		}),
+		useSensor(KeyboardSensor, {
+			coordinateGetter: sortableKeyboardCoordinates,
+		}),
+	);
 	useEffect(() => {
-		setYearDraft(String(year));
 		let active = true;
+		setYearDraft(String(year));
 		setAlbums([]);
 		setStatus("Loading…");
 		fetchJson<Ranking>(`/rankings/${year}`)
@@ -33,20 +139,27 @@ export function Ranking() {
 			active = false;
 		};
 	}, [year]);
-	function move(from: number, to: number) {
+	const ranked = albums.slice(0, length);
+	const remaining = albums.slice(length).sort(alphabetical);
+	const ordered = [...ranked, ...remaining];
+	function reorder(from: number, to: number) {
 		if (
 			from < 0 ||
 			to < 0 ||
-			from >= albums.length ||
-			to >= albums.length ||
+			from >= ordered.length ||
+			to >= ordered.length ||
 			from === to
 		)
 			return;
-		const next = [...albums];
-		const [item] = next.splice(from, 1);
-		next.splice(to, 0, item);
-		setAlbums(next);
+		setAlbums(arrayMove(ordered, from, to));
 		setStatus("Unsaved changes");
+	}
+	function dragEnd(event: DragEndEvent) {
+		if (!event.over) return;
+		reorder(
+			ordered.findIndex((a) => a.id === event.active.id),
+			ordered.findIndex((a) => a.id === event.over?.id),
+		);
 	}
 	async function save() {
 		try {
@@ -54,7 +167,7 @@ export function Ranking() {
 				method: "PUT",
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
-					album_ids: albums.map((a) => a.id),
+					album_ids: ordered.map((a) => a.id),
 					list_length: length,
 				}),
 			});
@@ -67,8 +180,8 @@ export function Ranking() {
 		<section>
 			<h1>Best of the year</h1>
 			<p>
-				Drag albums into order, or use the arrow buttons. Freeze saves your
-				current ranking.
+				Drag albums into your top list, or use the buttons. Freeze saves your
+				ranking.
 			</p>
 			<form
 				onSubmit={(e) => {
@@ -88,7 +201,7 @@ export function Ranking() {
 					/>
 				</label>{" "}
 				<button type="submit">Choose year</button>
-			</form>{" "}
+			</form>
 			<label>
 				Top{" "}
 				<input
@@ -97,6 +210,7 @@ export function Ranking() {
 					max="10000"
 					value={length}
 					onChange={(e) => {
+						setAlbums(ordered);
 						setLength(Math.max(1, Number(e.target.value)));
 						setStatus("Unsaved changes");
 					}}
@@ -104,83 +218,58 @@ export function Ranking() {
 			</label>{" "}
 			<button
 				type="button"
-				onClick={save}
 				disabled={
-					albums.length === 0 ||
+					!albums.length ||
 					status === "Loading…" ||
 					status === "Could not load ranking."
 				}
+				onClick={save}
 			>
 				Freeze ranking
 			</button>
 			<p role="status">{status}</p>
-			{albums.length === 0 ? (
+			{!albums.length ? (
 				<p>No albums found for {year}.</p>
 			) : (
-				<ol style={{ paddingLeft: "2em" }}>
-					{albums.map((album, i) => (
-						<li
-							key={album.id}
-							data-ranking-id={album.id}
-							draggable
-							onDragStart={() => setDragged(album.id)}
-							onDragOver={(e) => e.preventDefault()}
-							onDrop={(e) => {
-								e.preventDefault();
-								move(
-									albums.findIndex((a) => a.id === dragged),
-									i,
-								);
-								setDragged(null);
-							}}
-							style={{
-								padding: "0.5em",
-								borderBottom: "1px solid #777",
-								opacity: i < length ? 1 : 0.65,
-							}}
-						>
-							<button
-								type="button"
-								aria-label={`Drag ${album.title}`}
-								style={{ touchAction: "none", cursor: "grab" }}
-								onTouchStart={() => setDragged(album.id)}
-								onTouchEnd={(e) => {
-									const point = e.changedTouches[0];
-									const target = document
-										.elementFromPoint(point.clientX, point.clientY)
-										?.closest<HTMLElement>("[data-ranking-id]")
-										?.dataset.rankingId;
-									if (target)
-										move(
-											albums.findIndex((a) => a.id === album.id),
-											albums.findIndex((a) => a.id === target),
-										);
-									setDragged(null);
-								}}
-							>
-								☰
-							</button>{" "}
-							<strong>{album.artist}</strong> — {album.title}{" "}
-							{i === length && <small> · outside top {length}</small>}{" "}
-							<button
-								type="button"
-								aria-label={`Move ${album.title} up`}
-								disabled={i === 0}
-								onClick={() => move(i, i - 1)}
-							>
-								↑
-							</button>{" "}
-							<button
-								type="button"
-								aria-label={`Move ${album.title} down`}
-								disabled={i === albums.length - 1}
-								onClick={() => move(i, i + 1)}
-							>
-								↓
-							</button>
-						</li>
-					))}
-				</ol>
+				<DndContext
+					sensors={sensors}
+					collisionDetection={closestCenter}
+					onDragEnd={dragEnd}
+				>
+					<SortableContext
+						items={ordered.map((a) => a.id)}
+						strategy={verticalListSortingStrategy}
+					>
+						<h2>Top {length}</h2>
+						<ol aria-label="Ranked albums">
+							{ranked.map((a, i) => (
+								<AlbumRow
+									key={a.id}
+									album={a}
+									index={i}
+									ranked
+									onMove={(delta) => reorder(i, i + delta)}
+									onAdd={() => {}}
+								/>
+							))}
+						</ol>
+						<h2>Other albums</h2>
+						<ul aria-label="Other albums" style={{ paddingLeft: 0 }}>
+							{remaining.map((a, i) => (
+								<AlbumRow
+									key={a.id}
+									album={a}
+									index={i}
+									ranked={false}
+									onMove={() => {}}
+									onAdd={() =>
+										reorder(ranked.length + i, Math.max(0, ranked.length - 1))
+									}
+								/>
+							))}
+						</ul>
+					</SortableContext>
+				</DndContext>
 			)}
 		</section>
 	);
