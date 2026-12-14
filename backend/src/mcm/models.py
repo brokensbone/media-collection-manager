@@ -235,6 +235,14 @@ class WorkerEvent(Base):
     )
 
 
+class YearRanking(Base):
+    __tablename__ = "year_ranking"
+
+    year: Mapped[int] = mapped_column(primary_key=True)
+    album_ids: Mapped[list[str]] = mapped_column(JSON)
+    list_length: Mapped[int]
+
+
 class BeetsAlbumCache(Base):
     """Cached snapshot of the beets catalogue (§5), refreshed by the worker (each reconcile and
     after an import). The API reads *only* this — it never shells out to `beet` — so page loads

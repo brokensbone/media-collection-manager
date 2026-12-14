@@ -7,6 +7,7 @@ export type NavKey =
 	| keyof Counts
 	| "crates"
 	| "radio"
+	| "ranking"
 	| "transmission"
 	| "activity"
 	| "guide";
@@ -28,6 +29,7 @@ const LIBRARY: Item[] = [
 const TOOLS: Item[] = [
 	{ key: "crates", label: "Crates" },
 	{ key: "radio", label: "Radio" },
+	{ key: "ranking", label: "Best of year" },
 	{ key: "transmission", label: "Transmission" },
 	{ key: "activity", label: "Activity" },
 	{ key: "guide", label: "Guide" },

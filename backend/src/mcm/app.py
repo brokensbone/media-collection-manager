@@ -37,6 +37,7 @@ from .routers import library as library_router
 from .routers import metrics as metrics_router
 from .routers import radio as radio_router
 from .routers import radio_schedules as radio_schedules_router
+from .routers import ranking as ranking_router
 from .routers import releases as releases_router
 from .routers import transmission as transmission_router
 
@@ -49,6 +50,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="mcm")
     app.state.settings = settings
     app.state.engine = engine
+    app.state.session_factory = session_factory
     app.state.auth_service = build_auth_service(settings, session_factory)
     app.state.album_repo = AlbumRepo(session_factory)
     app.state.decide_service = build_decide_service(settings, session_factory)
@@ -80,6 +82,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(art_router.router)
     app.include_router(library_router.router)
     app.include_router(radio_router.router)
+    app.include_router(ranking_router.router)
     app.include_router(radio_schedules_router.router)
     app.include_router(crates_router.router)
     app.include_router(decide_router.router)
