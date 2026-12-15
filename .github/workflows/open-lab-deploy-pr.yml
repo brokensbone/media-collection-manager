@@ -27,10 +27,13 @@ concurrency:
 jobs:
   open-pr:
     name: Update Lab flake.lock
+    # workflow_run also fires for pull request runs of CI, including ones from
+    # a fork branch named main, so require a push to main.
     if: >
       github.event_name == 'workflow_dispatch' ||
       (
         github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main'
       )
     runs-on: ubuntu-latest
