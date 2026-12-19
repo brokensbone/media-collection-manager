@@ -7,6 +7,7 @@ export type NavKey =
 	| keyof Counts
 	| "crates"
 	| "health"
+	| "gaps"
 	| "radio"
 	| "ranking"
 	| "transmission"
@@ -26,6 +27,7 @@ const FUNNEL: Item[] = [
 const LIBRARY: Item[] = [
 	{ key: "owned", label: "Owned" },
 	{ key: "health", label: "Collection health" },
+	{ key: "gaps", label: "Collection gaps" },
 	{ key: "dismissed", label: "Dismissed" },
 ];
 const TOOLS: Item[] = [

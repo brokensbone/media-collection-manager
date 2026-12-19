@@ -4,6 +4,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import health
 from .adapters.album_repo import AlbumRepo
+from .adapters.discography import Discography
 from .adapters.event_log import WorkerEventLog
 from .config import Settings
 from .db import make_engine, make_session_factory
@@ -32,6 +33,7 @@ from .routers import crates as crates_router
 from .routers import dashboard as dashboard_router
 from .routers import decide as decide_router
 from .routers import events as events_router
+from .routers import gaps as gaps_router
 from .routers import imports as imports_router
 from .routers import library as library_router
 from .routers import metrics as metrics_router
@@ -78,9 +80,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         auth=build_auth_service(settings, session_factory),
     )
     app.state.event_log = WorkerEventLog(session_factory)
+    app.state.discography = Discography(settings)
     app.include_router(auth_router.router)
     app.include_router(art_router.router)
     app.include_router(library_router.router)
+    app.include_router(gaps_router.router)
     app.include_router(radio_router.router)
     app.include_router(ranking_router.router)
     app.include_router(radio_schedules_router.router)
