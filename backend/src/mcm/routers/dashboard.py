@@ -4,7 +4,7 @@ router = APIRouter(tags=["dashboard"])
 
 
 @router.get("/dashboard")
-def dashboard(request: Request) -> dict[str, int]:
+def dashboard(request: Request) -> dict[str, int | None]:
     """At-a-glance counts, one per worklist section (SPEC §8d). Keys match the UI headings:
     releases/decide/acquire/import are live queue sizes; owned/dismissed are state totals."""
     state = request.app.state
@@ -14,7 +14,7 @@ def dashboard(request: Request) -> dict[str, int]:
         # Owned is the beets library itself (§5), not just the Spotify∩beets `owned` state.
         owned = state.library_assist_service.owned_count()
     except Exception:
-        owned = counts.get("owned", 0)  # beets hiccup: fall back to the tracked overlap
+        owned = None  # A tracked subset cannot stand in for a library count.
     return {
         "releases": counts.get("suggested", 0),
         "decide": len(state.decide_service.queue()),

@@ -81,6 +81,13 @@ def test_radio_load_then_play_only_when_the_queue_still_matches(
     FakeMpd.queue = ["something-else.flac"]
     play_radio_once(settings)
     assert calls[-1] == "playlistinfo"
+    from mcm.adapters.event_log import WorkerEventLog
+
+    assert [e.type for e in WorkerEventLog(clean_album_tables).recent(after=None, limit=10)] == [
+        "loaded",
+        "playing",
+        "skipped",
+    ]
 
 
 def test_on_demand_schedule_is_playable_but_never_controls_mpd(
@@ -99,3 +106,34 @@ def test_on_demand_schedule_is_playable_but_never_controls_mpd(
     settings = Settings(mpd_host="mpd.example")
     load_radio_once(settings)
     play_radio_once(settings)
+
+
+def test_weekday_restart_recovers_once_and_preserves_changed_queue(
+    clean_album_tables: sessionmaker[Session], monkeypatch: MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from mcm import jobs
+    from mcm.adapters.event_log import WorkerEventLog
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 6, 1, 9, 12, tzinfo=ZoneInfo("Europe/London")).astimezone(tz)
+
+    monkeypatch.setattr(jobs, "datetime", Clock)
+    monkeypatch.setattr(jobs, "_session_factory", lambda _: clean_album_tables)
+    monkeypatch.setattr(jobs, "_radio_paths", lambda *_: ["plan"])
+    mpd = Mock()
+    mpd.playlist_paths.side_effect = [[], ["plan"]]
+    monkeypatch.setattr(jobs, "MpdClient", lambda *_: mpd)
+    settings = Settings(mpd_host="local")
+    jobs.radio_tick(settings)
+    jobs.radio_tick(settings)
+    mpd.load.assert_called_once_with(["plan"])
+    mpd.play.assert_called_once()
+    mpd.playlist_paths.side_effect = None
+    mpd.playlist_paths.return_value = ["manual"]
+    jobs.load_radio_once(settings, recovery=True)
+    mpd.load.assert_called_once()
+    assert WorkerEventLog(clean_album_tables).recent(after=None, limit=1)[0].type == "skipped"

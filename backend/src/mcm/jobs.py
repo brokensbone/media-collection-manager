@@ -2,6 +2,7 @@ import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -10,8 +11,10 @@ from sqlalchemy.orm import Session, sessionmaker
 from .adapters.album_repo import AlbumRepo
 from .adapters.beets import BeetsClient
 from .adapters.beets_cache import BeetsCatalogCache
-from .adapters.mpd import MpdClient, MpdError
+from .adapters.event_log import WorkerEventLog
+from .adapters.mpd import MpdClient
 from .adapters.navidrome import NavidromeClient
+from .collection_health import inspect_library
 from .config import Settings
 from .db import make_engine, make_session_factory
 from .factories import (
@@ -29,7 +32,7 @@ from .factories import (
     build_watchdir_detection_service,
 )
 from .navidrome_sync import NavidromeSyncService
-from .radio_schedules import RadioScheduleService, ScheduleError
+from .radio_schedules import RadioScheduleService
 
 log = logging.getLogger(__name__)
 
@@ -64,13 +67,13 @@ def _refresh_library_cache(settings: Settings, session_factory: sessionmaker[Ses
     """Snapshot the beets catalogue into the DB (§5) so the API reads it instead of running beet.
     Worker-only: the live `beet list` happens here, never on a page load."""
     beets = BeetsClient()
-    BeetsCatalogCache(session_factory).replace(
-        beets.all_albums(),
-        beets.all_tracks(
-            music_directory=settings.music_dir,
-            legacy_music_directory=settings.legacy_music_dir,
-        ),
+    albums = beets.all_albums()
+    tracks = beets.all_tracks(
+        music_directory=settings.music_dir, legacy_music_directory=settings.legacy_music_dir
     )
+    root = Path(settings.music_dir)
+    health = inspect_library(albums, tracks, root) if settings.music_dir and root.is_dir() else None
+    BeetsCatalogCache(session_factory).replace(albums, tracks, health=health)
 
 
 def ingest_once(settings: Settings | None = None) -> None:
@@ -151,8 +154,9 @@ def run_imports_once(settings: Settings | None = None) -> None:
     settings = settings or Settings()
     session_factory = _session_factory(settings)
     with heartbeat(session_factory, "imports"):
-        processed = build_import_runner(settings, session_factory).run_queued()
-        if processed:
+        runner = build_import_runner(settings, session_factory)
+        processed = runner.run_queued()
+        if runner.music_changed:
             # An import may have changed the library.
             _refresh_library_cache(settings, session_factory)
             log.info("imports: processed=%s", processed)
@@ -205,26 +209,59 @@ def _radio_paths(settings: Settings, session_factory: sessionmaker[Session]) -> 
     return service.playable_paths(today)
 
 
-def load_radio_once(settings: Settings | None = None) -> None:
+def radio_tick(settings: Settings) -> None:
+    """Single scheduler job serialises startup recovery with the two weekday handoffs."""
+    now = datetime.now(ZoneInfo(settings.radio_timezone))
+    if now.weekday() >= 5 or not 7 <= now.hour < 10:
+        return
+    done = {
+        row.job
+        for row in AlbumRepo(_session_factory(settings)).job_runs()
+        if row.last_success_at and row.last_success_at.astimezone(now.tzinfo).date() == now.date()
+    }
+    if "radio_play" in done:
+        return
+    if "radio_load" not in done:
+        load_radio_once(settings, recovery=(now.hour, now.minute) != (7, 0))
+    if now.hour == 9:
+        play_radio_once(settings)
+
+
+def load_radio_once(settings: Settings | None = None, *, recovery: bool = False) -> None:
     """At 07:00 local time, replace MPD's queue with today's complete plan, paused."""
     settings = settings or Settings()
     if not settings.mpd_host:
         log.info("radio load skipped: MCM_MPD_HOST is not configured")
         return
     session_factory = _session_factory(settings)
+    events = WorkerEventLog(session_factory)
     with heartbeat(session_factory, "radio_load"):
         try:
             paths = _radio_paths(settings, session_factory)
             if paths is None:
-                log.info("radio load skipped: no schedule for today")
+                events.emit(
+                    job="radio_load",
+                    type="skipped",
+                    message="Radio load skipped. No timed programme today.",
+                )
                 return
             mpd = MpdClient(settings.mpd_host, settings.mpd_port)
             mpd.refresh_database()
+            if recovery and mpd.playlist_paths():
+                events.emit(
+                    job="radio_load",
+                    type="skipped",
+                    message="Late radio load skipped. Kept the existing MPD queue.",
+                )
+                return
             mpd.load(paths)
-        except (MpdError, ScheduleError):
+        except Exception:
+            events.emit(
+                job="radio_load", type="failed", message="Radio load failed. Check the worker log."
+            )
             log.exception("radio load failed")
             raise
-        log.info("radio loaded: tracks=%s", len(paths))
+        events.emit(job="radio_load", type="loaded", message=f"Radio loaded · {len(paths)} tracks")
 
 
 def play_radio_once(settings: Settings | None = None) -> None:
@@ -234,21 +271,35 @@ def play_radio_once(settings: Settings | None = None) -> None:
         log.info("radio play skipped: MCM_MPD_HOST is not configured")
         return
     session_factory = _session_factory(settings)
+    events = WorkerEventLog(session_factory)
     with heartbeat(session_factory, "radio_play"):
         try:
             paths = _radio_paths(settings, session_factory)
             if paths is None:
-                log.info("radio play skipped: no schedule for today")
+                events.emit(
+                    job="radio_play",
+                    type="skipped",
+                    message="Radio play skipped. No timed programme today.",
+                )
                 return
             mpd = MpdClient(settings.mpd_host, settings.mpd_port)
             if mpd.playlist_paths() != paths:
-                log.warning("radio play skipped: MPD queue no longer matches today's schedule")
+                events.emit(
+                    job="radio_play",
+                    type="skipped",
+                    message="Radio playback skipped. MPD queue differs from today's plan.",
+                )
                 return
             mpd.play()
-        except (MpdError, ScheduleError):
+        except Exception:
+            events.emit(
+                job="radio_play", type="failed", message="Radio play failed. Check the worker log."
+            )
             log.exception("radio play failed")
             raise
-        log.info("radio playing: tracks=%s", len(paths))
+        events.emit(
+            job="radio_play", type="playing", message=f"Radio playing · {len(paths)} tracks"
+        )
 
 
 if __name__ == "__main__":

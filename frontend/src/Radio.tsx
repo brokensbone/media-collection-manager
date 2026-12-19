@@ -238,6 +238,11 @@ function ScheduleDay({ schedule }: { schedule: Schedule }) {
 					{duration(schedule.duration_seconds)}
 				</span>
 			</div>
+			<p className="radio-note">
+				{schedule.sessions.some((s) => s.starts_at)
+					? "Weekday MPD playback starts at 09:00 London time. Session times are programme notes."
+					: "On demand only. This programme will not start on MPD automatically."}
+			</p>
 			{schedule.note ? <p className="radio-note">{schedule.note}</p> : null}
 			<div className="radio-timeline">
 				{schedule.sessions.map((session) => (
