@@ -1,12 +1,7 @@
 // The shape the /imports, /imports/tasks and /imports/archive endpoints return. Shared by the
 // Import worklist, the Tasks view and the completed archive.
 export type ImportState =
-	| "detected"
-	| "queued"
-	| "importing"
-	| "imported"
-	| "skipped"
-	| "failed";
+	"detected" | "queued" | "importing" | "imported" | "skipped" | "failed";
 
 export type ImportItem = {
 	id: number;
