@@ -14,7 +14,7 @@ from .adapters.beets_cache import BeetsCatalogCache
 from .adapters.event_log import WorkerEventLog
 from .adapters.mpd import MpdClient
 from .adapters.navidrome import NavidromeClient
-from .collection_health import inspect_library
+from .collection_health import audio_summaries, inspect_library
 from .config import Settings
 from .db import make_engine, make_session_factory
 from .factories import (
@@ -73,7 +73,9 @@ def _refresh_library_cache(settings: Settings, session_factory: sessionmaker[Ses
     )
     root = Path(settings.music_dir)
     health = inspect_library(albums, tracks, root) if settings.music_dir and root.is_dir() else None
-    BeetsCatalogCache(session_factory).replace(albums, tracks, health=health)
+    BeetsCatalogCache(session_factory).replace(
+        albums, tracks, health=health, audio=audio_summaries(tracks)
+    )
 
 
 def ingest_once(settings: Settings | None = None) -> None:

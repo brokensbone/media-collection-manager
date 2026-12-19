@@ -26,6 +26,7 @@ from mcm.models import (
     SeenRelease,
     TelegramWorklistOffer,
     TelegramWorklistState,
+    UpgradeDecision,
     WorkerEvent,
 )
 
@@ -55,6 +56,7 @@ def clean_album_tables(pg_session_factory: sessionmaker[Session]) -> sessionmake
         session.execute(delete(RadioScheduleItem))
         session.execute(delete(RadioScheduleSession))
         session.execute(delete(RadioSchedule))
+        session.execute(delete(UpgradeDecision))
         session.execute(delete(WorkerEvent))
         session.execute(delete(BeetsTrackCache))
         session.execute(delete(RecordBox))

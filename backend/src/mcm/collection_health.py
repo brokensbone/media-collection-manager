@@ -84,3 +84,34 @@ def _has_cover(folder: Path) -> bool:
         )
     except OSError:
         return False
+
+
+_LOSSY = {"MP3", "AAC", "OGG", "VORBIS", "OGG VORBIS", "OPUS", "MP2", "WMA"}
+
+
+def audio_summaries(tracks: list[BeetsTrack]) -> dict[str, Findings]:
+    """Group Beets' formatted tags. Normal VBR variation alone is not a quality change."""
+    grouped: dict[str, list[BeetsTrack]] = defaultdict(list)
+    for track in tracks:
+        grouped[track.beets_id].append(track)
+    result = {}
+    for key, items in grouped.items():
+        formats = {t.audio_format.upper() for t in items if t.audio_format}
+        rates = sorted({t.kbps for t in items if t.kbps})
+        samples = {t.sample_rate for t in items if t.sample_rate and t.sample_rate != "0kHz"}
+        depths = {t.bit_depth for t in items if t.bit_depth}
+        reasons = []
+        if formats & _LOSSY:
+            reasons.append("Lossy")
+        if any(t.kbps and t.kbps < 192 and (t.audio_format or "").upper() in _LOSSY for t in items):
+            reasons.append("Below 192 kbps")
+        if max(len(formats), len(samples), len(depths)) > 1:
+            reasons.append("Mixed quality")
+        details = sorted(formats)
+        if rates:
+            display = str(rates[0]) if len(rates) == 1 else f"{rates[0]}–{rates[-1]}"
+            details.append(f"{display} kbps")
+        details.extend(sorted(samples))
+        details.extend(f"{d}-bit" for d in sorted(depths))
+        result[key] = {"details": details, "reasons": reasons}
+    return result

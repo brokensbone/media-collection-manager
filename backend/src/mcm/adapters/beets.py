@@ -92,6 +92,7 @@ class BeetsAlbum:
     secondary_types: str | None = None  # beets $albumtypes (raw); MB secondary types live here
     genre: str | None = None
     added_at: datetime | None = None
+    mb_artist_id: str | None = None
 
 
 @dataclass
@@ -106,6 +107,10 @@ class BeetsTrack:
     total: int | None = None
     recording_id: str | None = None
     disc_total: int | None = None
+    audio_format: str | None = None
+    kbps: int | None = None
+    sample_rate: str | None = None
+    bit_depth: int | None = None
 
 
 class BeetsClient:
@@ -136,6 +141,7 @@ class BeetsClient:
         "$albumtypes",
         "$genre",
         "$added",
+        "$mb_albumartistid",
     )
 
     def all_albums(self) -> list[BeetsAlbum]:
@@ -147,8 +153,8 @@ class BeetsClient:
         for line in self._run("list", "-a", "-f", fmt, timeout=120).splitlines():
             if not line.strip():
                 continue
-            bid, artist, title, rgid, year, media, label, country, types, genre, added = line.split(
-                _SEP
+            bid, artist, title, rgid, year, media, label, country, types, genre, added, *extra = (
+                line.split(_SEP)
             )
             albums.append(
                 BeetsAlbum(
@@ -163,6 +169,7 @@ class BeetsClient:
                     secondary_types=_facet(types),
                     genre=_facet(genre),
                     added_at=_added(added),
+                    mb_artist_id=_facet(extra[0]) if extra else None,
                 )
             )
         return albums
@@ -178,6 +185,10 @@ class BeetsClient:
         "$tracktotal",
         "$mb_trackid",
         "$disctotal",
+        "$format",
+        "$bitrate",
+        "$samplerate",
+        "$bitdepth",
     )
 
     def all_tracks(
@@ -216,6 +227,12 @@ class BeetsClient:
                     total=_positive_number(metadata[0]) if metadata else None,
                     recording_id=_facet(metadata[1]) if len(metadata) > 1 else None,
                     disc_total=_positive_number(metadata[2]) if len(metadata) > 2 else None,
+                    audio_format=_facet(metadata[3]) if len(metadata) > 3 else None,
+                    kbps=_positive_number(metadata[4].removesuffix("kbps"))
+                    if len(metadata) > 4
+                    else None,
+                    sample_rate=_facet(metadata[5]) if len(metadata) > 5 else None,
+                    bit_depth=_positive_number(metadata[6]) if len(metadata) > 6 else None,
                 )
             )
         return tracks

@@ -219,3 +219,22 @@ source cleanup failures.
 The weekday radio worker also checks for missed jobs on startup from 07:00 until 10:00
 London time. A late load preserves a nonempty MPD queue. Playback can catch up between
 09:00 and 10:00 only if the queue exactly matches today's plan. Activity records the outcome.
+
+## Collection gaps
+
+**Artists** ranks local artists by Spotify track plays recorded by MCM, then album count.
+Select a tagged artist, search MusicBrainz by name, or paste a MusicBrainz artist URL or
+UUID. Artist lookups are on demand. The API caches each page for an hour. Load further
+pages for a complete count. Studio albums and EPs are selected initially. Live releases,
+compilations, singles and other releases are optional.
+
+Ownership and worklist states match by MusicBrainz release group. Untagged albums can
+appear missing. Adding a release to Acquire reuses its tracked row when possible.
+Review the edition before purchasing.
+
+**Upgrades** uses the worker's cached Beets metadata and collection health findings.
+It flags recognised lossy formats, lossy tracks below 192 kbps, mixed formats, sample
+rates or bit depths, missing files and incomplete albums. Sample rates use Beets'
+rounded display values. These are suggestions based on tags, with no audio analysis.
+Requested and dismissed decisions survive cache refreshes separately from ownership.
+The Requested list is also linked from Acquire. Requests are manual and never replace files.

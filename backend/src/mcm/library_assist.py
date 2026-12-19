@@ -43,6 +43,7 @@ class OwnedAlbum:
     country: str | None
     secondary_types: str | None
     genre: str | None
+    mb_artist_id: str | None = None
 
 
 class LibraryAssistService:
@@ -83,6 +84,7 @@ class LibraryAssistService:
                     country=a.country,
                     secondary_types=a.secondary_types,
                     genre=a.genre,
+                    mb_artist_id=a.mb_artist_id,
                 )
             )
         owned.sort(key=lambda o: (o.artist.lower(), o.title.lower()))

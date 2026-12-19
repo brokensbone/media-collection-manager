@@ -17,6 +17,7 @@ type OwnedAlbum = {
 	on_spotify: boolean;
 	spotify_id: string | null;
 	mb_releasegroup_id: string | null;
+	mb_artist_id?: string | null;
 };
 
 export function Owned({
@@ -78,7 +79,13 @@ export function Owned({
 							spotifyId={a.spotify_id}
 							size={24}
 						/>
-						<td className="cell-primary">{a.artist}</td>
+						<td className="cell-primary">
+							<a
+								href={`#gaps?artist=${encodeURIComponent(a.artist)}${a.mb_artist_id ? `&id=${encodeURIComponent(a.mb_artist_id)}` : ""}`}
+							>
+								{a.artist}
+							</a>
+						</td>
 						<td className="cell-secondary">{a.title}</td>
 						<td className="cell-actions">
 							<div className="pill-row">
