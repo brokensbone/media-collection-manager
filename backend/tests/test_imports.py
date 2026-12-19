@@ -432,7 +432,13 @@ def test_matched_import_links_owned_even_without_a_release_group(
 
     # beets gains the album but with NO release-group id (as-is import)
     added = BeetsAlbum("b9", "Pye Corner Audio", "No Tomorrow", None)
-    beets = FakeBeetsLibrary(adds_on_import=added)
+
+    class Pack(FakeBeetsLibrary):
+        def import_dir(self, path: str) -> None:
+            self._albums.append(BeetsAlbum("b8", "Other", "Unrelated", None))
+            super().import_dir(path)
+
+    beets = Pack(adds_on_import=added)
     ImportRunner(
         repo=repo,
         stagers={ImportSource.transmission: TransmissionStager(FakeFileTransfer())},
@@ -766,7 +772,19 @@ def test_video_import_moves_staged_files_into_destination(
     import_id = repo.list_imports()[0].id
     repo.queue_import(import_id)
 
-    _transmission_runner(repo, RecordingBeetsClient(), str(inbox)).run(import_id)
+    from unittest.mock import Mock
+
+    catalog = Mock()
+    catalog.all_albums.side_effect = RuntimeError("beets unavailable")
+    ImportRunner(
+        repo=repo,
+        stagers={ImportSource.transmission: TransmissionStager(FakeFileTransfer())},
+        beets=RecordingBeetsClient(),
+        video=VideoLibraryImporter(),
+        inbox=str(inbox),
+        catalog=catalog,
+    ).run(import_id)
+    catalog.all_albums.assert_not_called()
 
     target = film_root / "The Matrix (1999)"
     assert (target / "The.Matrix.1999.2160p.mkv").read_text() == "video"
@@ -1107,3 +1125,52 @@ def test_classify_sends_mixed_season_pack_to_review() -> None:
     assert classified.media_kind == MediaKind.tv
     assert classified.import_target == ImportTarget.review
     assert classified.destination_path is None
+
+
+@pytest.mark.parametrize("interrupted", [True, False])
+def test_import_recovery_and_cleanup(
+    clean_album_tables: sessionmaker[Session], tmp_path: Path, interrupted: bool
+) -> None:
+    from unittest.mock import Mock
+
+    from .fakes import RecordingEventSink
+
+    sf = clean_album_tables
+    repo = AlbumRepo(sf)
+    album_id = _add_wanted(sf, artist="A", title="B")
+    repo.add_pending_import(
+        source=ImportSource.watchdir,
+        source_key="key",
+        name="A - B",
+        archive_path="drop",
+        matched_album_id=album_id,
+    )
+    key = repo.list_imports()[0].id
+    repo.queue_import(key)
+    album = BeetsAlbum("9", "A", "B", None)
+    beets = FakeBeetsLibrary(None if interrupted else album)
+    if interrupted:
+        repo.mark_import(key, ImportState.importing)
+        repo.checkpoint_music(key, {"1"})
+        beets._albums.append(album)
+    stage = Mock()
+    stage.finalize.side_effect = OSError("read only")
+    events = RecordingEventSink()
+    runner = ImportRunner(
+        repo=repo,
+        stagers={ImportSource.watchdir: stage},
+        beets=beets,
+        video=VideoLibraryImporter(),
+        inbox=str(tmp_path),
+        catalog=beets,
+        events=events,
+    )
+    runner.run_queued()
+    with sf() as session:
+        assert session.get_one(Album, album_id).owned_beets_id == "9"
+        assert session.get_one(PendingImport, key).before_ids is None
+        assert session.get_one(PendingImport, key).state == ImportState.imported
+    if interrupted:
+        stage.finalize.assert_not_called()
+    else:
+        assert any(kind == "error" and "cleanup" in msg for _, kind, msg, _ in events.events)

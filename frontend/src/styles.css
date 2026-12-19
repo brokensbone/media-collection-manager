@@ -1160,3 +1160,25 @@ dialog.modal::backdrop {
 .group-head h2 a:hover {
 	color: var(--text);
 }
+
+.health-filters {
+	overflow-x: auto;
+	padding-block: 1rem;
+}
+.health-results {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+}
+.health-results li {
+	border-top: 1px solid var(--border);
+	padding-block: 0.85rem;
+	overflow-wrap: anywhere;
+	line-height: 1.6;
+}
+.health-results li > a {
+	font-weight: 600;
+}
+.health-results li > div {
+	font-size: 0.9em;
+}

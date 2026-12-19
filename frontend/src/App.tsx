@@ -2,6 +2,7 @@ import "./styles.css";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Acquire } from "./Acquire";
 import { Activity } from "./Activity";
+import { CollectionHealth } from "./CollectionHealth";
 import { Crates } from "./Crates";
 import { type Dash, useDashboard } from "./Dashboard";
 import { Decide } from "./Decide";
@@ -33,6 +34,7 @@ const VIEWS = new Set<string>([
 	"tasks",
 	"archive",
 	"owned",
+	"health",
 	"dismissed",
 	"crates",
 	"radio",
@@ -110,6 +112,7 @@ export default function App() {
 		tasks: () => <Tasks onChange={bump} query={query} />,
 		archive: () => <Tasks onChange={bump} query={query} archive />,
 		owned: () => <Owned refreshKey={refresh} query={query} />,
+		health: () => <CollectionHealth />,
 		dismissed: () => (
 			<Library state="dismissed" refreshKey={refresh} query={query} />
 		),

@@ -200,3 +200,22 @@ Stale suggestions return 409 and require a fresh run. Repeating a completed acce
 dismiss is harmless. Each start, suggestion, failure, acceptance and dismissal also
 appears in Activity with its durable run ID. A future worker can call the same service
 with a different trigger and retrieve its history through these endpoints.
+
+## Collection health and recovery
+
+Open **Library → Collection health** to filter the latest report and jump to an album in
+Owned. The worker checks files under `MCM_MUSIC_DIR` when it refreshes the Beets catalogue.
+It flags gaps in track and disc numbering, conflicting or absent tags, missing indexed
+files, repeated MusicBrainz recording IDs and missing cover, folder or front image files.
+These are review suggestions. Embedded artwork is outside the check, editions can share
+recordings, and missing final tracks need a tagged total to be detectable. The report
+doesn't modify media. Its timestamp shows when the worker checked the library.
+
+A music import keeps a temporary snapshot of Beets album IDs across interruptions. If
+a retry finds a unique match from the interrupted attempt and adds nothing, MCM restores
+ownership and leaves the original source alone. Check Activity for ambiguous matches and
+source cleanup failures.
+
+The weekday radio worker also checks for missed jobs on startup from 07:00 until 10:00
+London time. A late load preserves a nonempty MPD queue. Playback can catch up between
+09:00 and 10:00 only if the queue exactly matches today's plan. Activity records the outcome.

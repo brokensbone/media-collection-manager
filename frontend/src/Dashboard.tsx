@@ -7,7 +7,7 @@ export type Counts = {
 	acquire: number;
 	import: number;
 	tasks: number;
-	owned: number;
+	owned: number | null;
 	dismissed: number;
 };
 

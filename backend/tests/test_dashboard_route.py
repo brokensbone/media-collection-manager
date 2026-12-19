@@ -71,3 +71,9 @@ def test_dashboard_counts(clean_album_tables: sessionmaker[Session]) -> None:
         "resolved": 0,  # none of these have a release-group yet
         "unresolved": 4,  # all four non-dismissed albums await resolution
     }
+
+    from unittest.mock import Mock
+
+    app.state.library_assist_service = Mock()
+    app.state.library_assist_service.owned_count.side_effect = RuntimeError("offline")
+    assert TestClient(app).get("/dashboard").json()["owned"] is None

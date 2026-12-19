@@ -15,10 +15,10 @@ _LOCK_RETRIES = 4
 _LOCK_BACKOFF = 1.5  # seconds; grows per attempt
 
 
-def _year(raw: str) -> int | None:
-    """beets prints `0` (or blank) for an album with no year — treat both as absent."""
+def _positive_number(raw: str) -> int | None:
+    """Beets prints zero or blank for missing numeric tags."""
     raw = raw.strip()
-    return int(raw) if raw.isdigit() and raw != "0" else None
+    return (int(raw) or None) if raw.isdecimal() else None
 
 
 def _facet(raw: str) -> str | None:
@@ -103,6 +103,9 @@ class BeetsTrack:
     title: str
     duration_seconds: float | None
     path: str
+    total: int | None = None
+    recording_id: str | None = None
+    disc_total: int | None = None
 
 
 class BeetsClient:
@@ -153,7 +156,7 @@ class BeetsClient:
                     artist=artist,
                     title=title,
                     mb_releasegroup_id=rgid or None,
-                    year=_year(year),
+                    year=_positive_number(year),
                     media=_facet(media),
                     label=_facet(label),
                     country=_facet(country),
@@ -164,7 +167,18 @@ class BeetsClient:
             )
         return albums
 
-    _TRACK_FIELDS = ("$album_id", "$id", "$disc", "$track", "$title", "$length", "$path")
+    _TRACK_FIELDS = (
+        "$album_id",
+        "$id",
+        "$disc",
+        "$track",
+        "$title",
+        "$length",
+        "$path",
+        "$tracktotal",
+        "$mb_trackid",
+        "$disctotal",
+    )
 
     def all_tracks(
         self, *, music_directory: str, legacy_music_directory: str = ""
@@ -181,7 +195,7 @@ class BeetsClient:
         for line in output.splitlines():
             if not line.strip():
                 continue
-            album_id, item_id, disc, track, title, length, path = line.split(_SEP)
+            album_id, item_id, disc, track, title, length, path, *metadata = line.split(_SEP)
             if not album_id:
                 log.warning("excluding Beets item without an album id: %s", item_id)
                 continue
@@ -194,11 +208,14 @@ class BeetsClient:
                 BeetsTrack(
                     beets_id=album_id,
                     item_id=item_id,
-                    disc=int(disc) if disc.isdigit() and disc != "0" else None,
-                    track=int(track) if track.isdigit() and track != "0" else None,
+                    disc=_positive_number(disc),
+                    track=_positive_number(track),
                     title=title,
                     duration_seconds=_duration_seconds(length),
                     path=str(relative),
+                    total=_positive_number(metadata[0]) if metadata else None,
+                    recording_id=_facet(metadata[1]) if len(metadata) > 1 else None,
+                    disc_total=_positive_number(metadata[2]) if len(metadata) > 2 else None,
                 )
             )
         return tracks
