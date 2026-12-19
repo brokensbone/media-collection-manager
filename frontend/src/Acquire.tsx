@@ -364,7 +364,9 @@ export function Acquire({
 								: items.length
 					}
 					filter={<FilterBox />}
-				/>
+				>
+					<a href="#gaps?tab=upgrades&status=requested">Requested upgrades</a>
+				</PageHeader>
 			)}
 			{full && <PollWarning show={pollFailed} />}
 			{body}

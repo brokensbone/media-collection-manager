@@ -31,6 +31,7 @@ class BeetsCatalogCache:
                     BeetsAlbumCache.secondary_types,
                     BeetsAlbumCache.genre,
                     BeetsAlbumCache.added_at,
+                    BeetsAlbumCache.mb_artist_id,
                 )
             )
             return [
@@ -46,11 +47,19 @@ class BeetsCatalogCache:
                     secondary_types=r[8],
                     genre=r[9],
                     added_at=r[10],
+                    mb_artist_id=r[11],
                 )
                 for r in rows
             ]
 
-    def replace(self, albums: list[BeetsAlbum], tracks: list[BeetsTrack] | None = None) -> None:
+    def replace(
+        self,
+        albums: list[BeetsAlbum],
+        tracks: list[BeetsTrack] | None = None,
+        *,
+        audio: dict[str, dict[str, list[str]]] | None = None,
+        health: dict[str, dict[str, list[str]]] | None = None,
+    ) -> None:
         """Atomically replace the whole worker-owned snapshot.
 
         `tracks=None` preserves the old caller contract for focused tests and for consumers that
@@ -67,6 +76,7 @@ class BeetsCatalogCache:
                         {
                             "beets_id": a.beets_id,
                             "artist": a.artist,
+                            "mb_artist_id": a.mb_artist_id,
                             "title": a.title,
                             "mb_releasegroup_id": a.mb_releasegroup_id,
                             "year": a.year,
@@ -77,6 +87,8 @@ class BeetsCatalogCache:
                             "genre": a.genre,
                             "added_at": a.added_at,
                             "refreshed_at": refreshed_at,
+                            "audio": audio.get(a.beets_id) if audio is not None else None,
+                            "health": health.get(a.beets_id) if health is not None else None,
                         }
                         for a in albums
                     ],

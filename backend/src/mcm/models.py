@@ -193,6 +193,7 @@ class PendingImport(Base):
     has_audio: Mapped[bool | None] = mapped_column(default=None)
     # Why the last import attempt failed (exception + stderr + traceback), so the operator can
     # click into a failed row and read the log instead of it dying silently. Cleared on retry.
+    before_ids: Mapped[list[str] | None] = mapped_column(JSON, default=None)
     error_detail: Mapped[str | None] = mapped_column(default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # Last state change (Import click, import done/failed, retry). Drives the Tasks view's
@@ -263,6 +264,9 @@ class BeetsAlbumCache(Base):
     secondary_types: Mapped[str | None] = mapped_column(default=None)
     genre: Mapped[str | None] = mapped_column(default=None)
     added_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    mb_artist_id: Mapped[str | None] = mapped_column(default=None)
+    audio: Mapped[dict[str, list[str]] | None] = mapped_column(JSON, default=None)
+    health: Mapped[dict[str, list[str]] | None] = mapped_column(JSON, default=None)
     refreshed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -443,3 +447,13 @@ class AutofileRun(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class UpgradeDecision(Base):
+    """The worker replaces its entire cache, so decisions must survive outside it."""
+
+    __tablename__ = "upgrade_decision"
+    beets_id: Mapped[str] = mapped_column(primary_key=True)
+    artist: Mapped[str]
+    title: Mapped[str]
+    status: Mapped[str]

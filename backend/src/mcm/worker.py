@@ -12,12 +12,11 @@ from .config import Settings
 from .jobs import (
     alerts_once,
     ingest_once,
-    load_radio_once,
-    play_radio_once,
     poll_plays_once,
     poll_telegram_worklist_once,
     poll_transmission_once,
     poll_watchdir_once,
+    radio_tick,
     reconcile_once,
     run_imports_once,
     sync_navidrome_once,
@@ -59,16 +58,12 @@ def build_scheduler(settings: Settings) -> BackgroundScheduler:
         )
     if settings.mpd_host:
         scheduler.add_job(
-            load_radio_once,
-            CronTrigger(day_of_week="mon-fri", hour=7, timezone=settings.radio_timezone),
+            radio_tick,
+            CronTrigger(day_of_week="mon-fri", hour="7,9", timezone=settings.radio_timezone),
             args=[settings],
+            next_run_time=now,
+            misfire_grace_time=300,
             id="radio_load",
-        )
-        scheduler.add_job(
-            play_radio_once,
-            CronTrigger(day_of_week="mon-fri", hour=9, timezone=settings.radio_timezone),
-            args=[settings],
-            id="radio_play",
         )
     return scheduler
 

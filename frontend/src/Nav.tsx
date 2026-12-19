@@ -6,6 +6,8 @@ export type NavKey =
 	| "all"
 	| keyof Counts
 	| "crates"
+	| "health"
+	| "gaps"
 	| "radio"
 	| "ranking"
 	| "transmission"
@@ -24,6 +26,8 @@ const FUNNEL: Item[] = [
 ];
 const LIBRARY: Item[] = [
 	{ key: "owned", label: "Owned" },
+	{ key: "health", label: "Collection health" },
+	{ key: "gaps", label: "Collection gaps" },
 	{ key: "dismissed", label: "Dismissed" },
 ];
 const TOOLS: Item[] = [
@@ -41,7 +45,7 @@ export const NAV_LABELS: Record<NavKey, string> = Object.fromEntries(
 
 function count(counts: Dash | null, key: NavKey): number | undefined {
 	if (!counts || !(key in counts)) return undefined;
-	return counts[key as keyof Counts];
+	return counts[key as keyof Counts] ?? undefined;
 }
 
 function Group({
@@ -69,6 +73,9 @@ function Group({
 							aria-current={it.key === current ? "page" : undefined}
 						>
 							{it.label}
+							{it.key === "owned" && counts?.owned === null && (
+								<span className="nav-count">Unavailable</span>
+							)}
 							{n != null && (n > 0 || showZero) && (
 								<>
 									{" "}

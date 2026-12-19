@@ -293,3 +293,38 @@ def test_run_gives_up_after_persistent_lock(monkeypatch: pytest.MonkeyPatch) -> 
     with pytest.raises(subprocess.CalledProcessError):
         BeetsClient().owned_release_group_ids()
     assert calls["n"] == 5  # initial try + 4 retries
+
+
+def test_health_metadata_from_real_beets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("BEETSDIR", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(f"library: library.db\ndirectory: {tmp_path}\n")
+    library = Library(str(tmp_path / "library.db"))
+    library.add_album(
+        [
+            Item(
+                album="Album",
+                albumartist="Artist",
+                title="Track",
+                path=bytes(tmp_path / "track.flac"),
+                track=1,
+                tracktotal=5,
+                disc=1,
+                disctotal=2,
+                mb_trackid="rec-1",
+                mb_albumartistid="a74b1b7f-71a5-4011-9441-d0b5e4122711",
+                format="FLAC",
+                bitrate=800000,
+                samplerate=44100,
+                bitdepth=16,
+            )
+        ]
+    )
+    (track,) = BeetsClient().all_tracks(music_directory=str(tmp_path))
+    assert (track.total, track.disc_total, track.recording_id) == (5, 2, "rec-1")
+    assert (track.audio_format, track.kbps, track.sample_rate, track.bit_depth) == (
+        "FLAC",
+        800,
+        "44kHz",
+        16,
+    )
+    assert BeetsClient().all_albums()[0].mb_artist_id == "a74b1b7f-71a5-4011-9441-d0b5e4122711"

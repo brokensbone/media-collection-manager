@@ -1,9 +1,11 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
+from sqlalchemy import select
 
 from ..adapters.album_repo import AlbumSummary
 from ..adapters.spotify_api import HttpxSpotifyApiClient
 from ..library_assist import OwnedAlbum
+from ..models import BeetsAlbumCache
 from ..ports.spotify import ReauthRequired
 
 router = APIRouter(tags=["library"])
@@ -64,3 +66,26 @@ def owned_library(request: Request) -> list[OwnedAlbum]:
     """The Owned view: the full beets library (what you own), enriched with Spotify where it
     matches — not just the Spotify∩beets overlap that the funnel's `owned` state captures."""
     return request.app.state.library_assist_service.owned_library()  # type: ignore[no-any-return]
+
+
+@router.get("/library/health")
+def collection_health(request: Request) -> dict[str, object]:
+    with request.app.state.session_factory() as session:
+        rows = session.execute(
+            select(
+                BeetsAlbumCache.beets_id,
+                BeetsAlbumCache.artist,
+                BeetsAlbumCache.title,
+                BeetsAlbumCache.health,
+                BeetsAlbumCache.refreshed_at,
+            ).order_by(BeetsAlbumCache.artist, BeetsAlbumCache.title)
+        ).all()
+    return {
+        "checked_at": rows[0].refreshed_at if rows and rows[0].health is not None else None,
+        "albums": len(rows),
+        "findings": [
+            {"id": r.beets_id, "artist": r.artist, "title": r.title, "issues": r.health}
+            for r in rows
+            if r.health
+        ],
+    }
