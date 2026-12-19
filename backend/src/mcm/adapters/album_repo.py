@@ -152,6 +152,7 @@ class ImportRecord:
     matched_album_id: int | None
     error_detail: str | None
     state: str
+    before_ids: list[str] | None = None
 
 
 @dataclass
@@ -947,9 +948,23 @@ class AlbumRepo:
                 archive_path=row.archive_path,
                 destination_path=row.destination_path,
                 matched_album_id=row.matched_album_id,
+                before_ids=row.before_ids,
                 error_detail=row.error_detail,
                 state=row.state.value,
             )
+
+    def checkpoint_music(self, import_id: int, ids: set[str]) -> None:
+        with self._sf.begin() as session:
+            session.execute(
+                update(PendingImport)
+                .where(PendingImport.id == import_id)
+                .values(before_ids=sorted(ids))
+            )
+
+    def ownership_target(self, album_id: int) -> tuple[str, str, str | None]:
+        with self._sf() as session:
+            album = session.get_one(Album, album_id)
+            return album.artist, album.title, album.mb_releasegroup_id
 
     def mark_import(self, import_id: int, state: ImportState) -> None:
         # Any non-failed transition clears a stale error from a previous attempt (e.g. a retry
@@ -958,7 +973,12 @@ class AlbumRepo:
             session.execute(
                 update(PendingImport)
                 .where(PendingImport.id == import_id)
-                .values(state=state, error_detail=None, updated_at=func.now())
+                .values(
+                    state=state,
+                    error_detail=None,
+                    updated_at=func.now(),
+                    before_ids=PendingImport.before_ids if state == ImportState.importing else None,
+                )
             )
             session.commit()
 
@@ -996,6 +1016,7 @@ class AlbumRepo:
                     import_target=import_target,
                     classification_detail=classification_detail,
                     destination_path=destination_path,
+                    before_ids=None,
                     state=state,
                     error_detail=None,
                     updated_at=func.now(),
@@ -1026,7 +1047,7 @@ class AlbumRepo:
             session.execute(
                 update(PendingImport)
                 .where(PendingImport.id == import_id)
-                .values(state=ImportState.dismissed)
+                .values(state=ImportState.dismissed, before_ids=None)
             )
             session.commit()
 

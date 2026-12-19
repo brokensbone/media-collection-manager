@@ -332,6 +332,7 @@ class ImportRunner:
         events: EventSink | None = None,
     ):
         self._repo = repo
+        self.music_changed = False
         self._stagers = stagers
         self._beets = beets
         self._video = video
@@ -354,14 +355,28 @@ class ImportRunner:
         )
 
         new: list[BeetsAlbum] = []
+        recovered = False
         placed_video = 0
         staging = Path(self._inbox) / str(rec.id)  # unique per import; no name-collisions
         try:
-            before = self._album_ids()  # snapshot to identify what this import adds (D21)
             stager.stage(rec, str(staging))
             if rec.import_target == ImportTarget.beets.value:
+                before = self._album_ids()
+                if rec.before_ids is None and self._catalog is not None:
+                    self._repo.checkpoint_music(import_id, before)
+                self.music_changed = True
                 self._beets.import_dir(str(staging))
-                new = self._new_albums(before)
+                after = self._catalog.all_albums() if self._catalog else []
+                new = [album for album in after if album.beets_id not in before]
+                if rec.before_ids is not None:
+                    # A retry may see only duplicates. Never dispose a source on that evidence.
+                    prior = set(rec.before_ids)
+                    candidates = [album for album in after if album.beets_id not in prior]
+                    if rec.matched_album_id is not None:
+                        recovered = self._link_unique(rec, candidates)
+                    elif not new:
+                        self._review(rec)
+
             elif rec.import_target in (
                 ImportTarget.tv.value,
                 ImportTarget.film.value,
@@ -399,6 +414,15 @@ class ImportRunner:
             is_noop = self._catalog is not None and not new
         else:
             is_noop = placed_video == 0
+        if is_noop and recovered:
+            self._repo.mark_import(import_id, ImportState.imported)
+            self._events.emit(
+                job="import",
+                type="imported",
+                album_id=rec.matched_album_id,
+                message=f"Recovered ownership for '{rec.name}'. Original source retained.",
+            )
+            return
         if is_noop:
             self._repo.mark_import(import_id, ImportState.skipped)
             self._events.emit(
@@ -409,6 +433,10 @@ class ImportRunner:
             )
             return
 
+        if rec.import_target == ImportTarget.beets.value and (
+            rec.before_ids is None or rec.matched_album_id is None
+        ):
+            self._claim_ownership(rec, new)
         self._repo.mark_import(import_id, ImportState.imported)
         self._events.emit(
             job="import",
@@ -421,16 +449,41 @@ class ImportRunner:
             stager.finalize(rec)  # dispose the source; a hiccup here mustn't cause a re-import
         except Exception:
             log.warning("import %s: finalize/dispose failed", import_id, exc_info=True)
+            self._events.emit(
+                job="import",
+                type="error",
+                message=f"Imported '{rec.name}' but source cleanup failed. Check the original.",
+                album_id=rec.matched_album_id,
+            )
 
-        self._claim_ownership(rec, new)
+    def _review(self, rec: ImportRecord) -> None:
+        self._events.emit(
+            job="import",
+            type="error",
+            message=f"Review ownership for '{rec.name}': no unique album match.",
+            album_id=rec.matched_album_id,
+        )
+
+    def _link_unique(self, rec: ImportRecord, candidates: list[BeetsAlbum]) -> bool:
+        assert rec.matched_album_id is not None
+        artist, title, group = self._repo.ownership_target(rec.matched_album_id)
+        matches = [a for a in candidates if group and a.mb_releasegroup_id == group]
+        if not matches:
+            matches = [
+                a
+                for a in candidates
+                if (not group or not a.mb_releasegroup_id)
+                and a.artist.strip().casefold() == artist.strip().casefold()
+                and a.title.strip().casefold() == title.strip().casefold()
+            ]
+        if len(matches) == 1:
+            self._repo.mark_owned_manual(rec.matched_album_id, matches[0].beets_id)
+            return True
+        self._review(rec)
+        return False
 
     def _album_ids(self) -> set[str]:
         return {a.beets_id for a in self._catalog.all_albums()} if self._catalog else set()
-
-    def _new_albums(self, before: set[str]) -> list[BeetsAlbum]:
-        if self._catalog is None:
-            return []
-        return [a for a in self._catalog.all_albums() if a.beets_id not in before]
 
     def _claim_ownership(self, rec: ImportRecord, new: list[BeetsAlbum]) -> None:
         """Turn a completed import into an owned album. A *matched* import already knows which
@@ -442,12 +495,16 @@ class ImportRunner:
             return
         try:
             if rec.matched_album_id is not None:
-                self._repo.mark_owned_manual(rec.matched_album_id, new[0].beets_id if new else None)
+                if len(new) == 1:
+                    self._repo.mark_owned_manual(rec.matched_album_id, new[0].beets_id)
+                else:
+                    self._link_unique(rec, new)
             elif self._reverse_matcher is not None:
                 owned_ids = self._reverse_matcher.claim(new)
                 if owned_ids:  # link the row to what it produced, so it isn't stuck at "no match"
                     self._repo.set_import_match(rec.id, owned_ids[0])
         except Exception:
+            self._review(rec)
             log.warning("import %s: ownership claim failed", rec.id, exc_info=True)
 
     def run_queued(self) -> int:

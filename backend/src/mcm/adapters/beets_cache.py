@@ -50,7 +50,13 @@ class BeetsCatalogCache:
                 for r in rows
             ]
 
-    def replace(self, albums: list[BeetsAlbum], tracks: list[BeetsTrack] | None = None) -> None:
+    def replace(
+        self,
+        albums: list[BeetsAlbum],
+        tracks: list[BeetsTrack] | None = None,
+        *,
+        health: dict[str, dict[str, list[str]]] | None = None,
+    ) -> None:
         """Atomically replace the whole worker-owned snapshot.
 
         `tracks=None` preserves the old caller contract for focused tests and for consumers that
@@ -77,6 +83,7 @@ class BeetsCatalogCache:
                             "genre": a.genre,
                             "added_at": a.added_at,
                             "refreshed_at": refreshed_at,
+                            "health": health.get(a.beets_id) if health is not None else None,
                         }
                         for a in albums
                     ],
