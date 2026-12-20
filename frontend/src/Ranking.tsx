@@ -1,275 +1,265 @@
-import {
-	closestCenter,
-	DndContext,
-	type DragEndEvent,
-	KeyboardSensor,
-	MouseSensor,
-	TouchSensor,
-	useSensor,
-	useSensors,
-} from "@dnd-kit/core";
-import {
-	arrayMove,
-	SortableContext,
-	sortableKeyboardCoordinates,
-	useSortable,
-	verticalListSortingStrategy,
-} from "@dnd-kit/sortable";
-import { CSS } from "@dnd-kit/utilities";
-import { useEffect, useState } from "react";
+import "./ranking.css";
+import { useEffect, useRef, useState } from "react";
 import { fetchJson } from "./api";
+import { matchesQuery } from "./filter";
 import { useHashParam } from "./hashState";
+import { ErrorState, Loading, PageHeader } from "./ui";
 
 type Album = { id: string; artist: string; title: string };
-type Ranking = { year: number; list_length: number; albums: Album[] };
+type Selection = { selected_ids: string[]; list_length: number };
+type YearData = Selection & { albums: Album[] };
 const alphabetical = (a: Album, b: Album) =>
 	a.artist.localeCompare(b.artist) ||
 	a.title.localeCompare(b.title) ||
 	a.id.localeCompare(b.id);
 
-function AlbumRow({
-	album,
-	index,
-	ranked,
-	onMove,
-	onAdd,
-}: {
-	album: Album;
-	index: number;
-	ranked: boolean;
-	onMove: (delta: number) => void;
-	onAdd: () => void;
-}) {
-	const {
-		attributes,
-		listeners,
-		setNodeRef,
-		setActivatorNodeRef,
-		transform,
-		transition,
-		isDragging,
-	} = useSortable({ id: album.id });
-	return (
-		<li
-			ref={setNodeRef}
-			style={{
-				transform: CSS.Transform.toString(transform),
-				transition,
-				opacity: isDragging ? 0.5 : 1,
-				padding: "0.5em",
-				borderBottom: "1px solid #777",
-				listStyle: ranked ? "decimal" : "none",
-			}}
-		>
-			<button
-				ref={setActivatorNodeRef}
-				type="button"
-				aria-label={`Drag ${album.title}`}
-				style={{ touchAction: "none", cursor: "grab" }}
-				{...attributes}
-				{...listeners}
-			>
-				☰
-			</button>{" "}
-			<strong>{album.artist}</strong> — {album.title}{" "}
-			{ranked ? (
-				<>
-					<button
-						type="button"
-						disabled={index === 0}
-						aria-label={`Move ${album.title} up`}
-						onClick={() => onMove(-1)}
-					>
-						↑
-					</button>{" "}
-					<button
-						type="button"
-						aria-label={`Move ${album.title} down`}
-						onClick={() => onMove(1)}
-					>
-						↓
-					</button>
-				</>
-			) : (
-				<button
-					type="button"
-					onClick={onAdd}
-					aria-label={`Add ${album.title} to ranking`}
-				>
-					Add to top
-				</button>
-			)}
-		</li>
-	);
+export function Ranking() {
+	const [param, setYear] = useHashParam("year");
+	const n = Number(param);
+	const year =
+		Number.isInteger(n) && n >= 1900 && n <= 2100
+			? n
+			: new Date().getFullYear();
+	return <YearList key={year} year={year} choose={setYear} />;
 }
 
-export function Ranking() {
-	const [param, setParam] = useHashParam("year");
-	const year = Number(param) || new Date().getFullYear();
-	const [yearDraft, setYearDraft] = useState(String(year));
-	const [albums, setAlbums] = useState<Album[]>([]);
-	const [length, setLength] = useState(20);
-	const [status, setStatus] = useState("");
-	const sensors = useSensors(
-		useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
-		useSensor(TouchSensor, {
-			activationConstraint: { delay: 180, tolerance: 8 },
-		}),
-		useSensor(KeyboardSensor, {
-			coordinateGetter: sortableKeyboardCoordinates,
-		}),
+function YearList({
+	year,
+	choose,
+}: {
+	year: number;
+	choose: (year: string) => void;
+}) {
+	const [draft, setDraft] = useState(String(year));
+	const [data, setData] = useState<YearData | null>(null);
+	const [failed, setFailed] = useState(false);
+	const [attempt, retry] = useState(0);
+	const [size, setSize] = useState("");
+	const [query, setQuery] = useState("");
+	const [status, setStatus] = useState<"idle" | "saving" | "saved" | "error">(
+		"idle",
 	);
+	const queue = useRef(Promise.resolve());
+	const url = `/rankings/${year}`;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: attempt retries a failed load
 	useEffect(() => {
-		let active = true;
-		setYearDraft(String(year));
-		setAlbums([]);
-		setStatus("Loading…");
-		fetchJson<Ranking>(`/rankings/${year}`)
-			.then((data) => {
-				if (active) {
-					setAlbums(data.albums);
-					setLength(data.list_length);
-					setStatus("");
-				}
+		let live = true;
+		setFailed(false);
+		fetchJson<YearData>(url)
+			.then((result) => {
+				if (!live) return;
+				setData({ ...result, albums: [...result.albums].sort(alphabetical) });
+				setSize(String(result.list_length));
 			})
 			.catch(() => {
-				if (active) setStatus("Could not load ranking.");
+				if (live) setFailed(true);
 			});
 		return () => {
-			active = false;
+			live = false;
 		};
-	}, [year]);
-	const ranked = albums.slice(0, length);
-	const remaining = albums.slice(length).sort(alphabetical);
-	const ordered = [...ranked, ...remaining];
-	function reorder(from: number, to: number) {
-		if (
-			from < 0 ||
-			to < 0 ||
-			from >= ordered.length ||
-			to >= ordered.length ||
-			from === to
-		)
-			return;
-		setAlbums(arrayMove(ordered, from, to));
-		setStatus("Unsaved changes");
+	}, [url, attempt]);
+
+	// Save complete snapshots in click order. Only the latest request controls the indicator.
+	function save(next: Selection) {
+		setStatus("saving");
+		setData((current) => current && { ...current, ...next });
+		const pending = queue.current.then(async () => {
+			try {
+				await fetchJson(url, {
+					method: "PUT",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						album_ids: next.selected_ids,
+						list_length: next.list_length,
+					}),
+				});
+				if (queue.current === pending) setStatus("saved");
+			} catch {
+				if (queue.current === pending) setStatus("error");
+			}
+		});
+		queue.current = pending;
 	}
-	function dragEnd(event: DragEndEvent) {
-		if (!event.over) return;
-		reorder(
-			ordered.findIndex((a) => a.id === event.active.id),
-			ordered.findIndex((a) => a.id === event.over?.id),
+
+	const ids = data?.selected_ids ?? [];
+	const selected = new Set(ids);
+	const albums = data?.albums ?? [];
+	const byId = new Map(albums.map((a) => [a.id, a]));
+	const inside = ids
+		.map(
+			(id) =>
+				byId.get(id) ?? { id, artist: "Unavailable", title: `Album #${id}` },
+		)
+		.sort(alphabetical);
+	const outside = albums.filter((a) => !selected.has(a.id));
+	const shown = outside.filter((a) =>
+		matchesQuery(`${a.artist} ${a.title}`, query),
+	);
+	const limit = data?.list_length ?? 20;
+	const spaces = limit - ids.length;
+	const validSize =
+		Number.isInteger(Number(size)) &&
+		Number(size) >= 1 &&
+		Number(size) <= 10000;
+	const tooSmall = validSize && Number(size) < ids.length;
+	function applySize() {
+		if (!validSize || tooSmall) {
+			setSize(String(limit));
+			return;
+		}
+		if (Number(size) !== limit)
+			save({ selected_ids: ids, list_length: Number(size) });
+	}
+	function row(a: Album) {
+		const included = selected.has(a.id);
+		const action = included ? "Remove" : "Add";
+		return (
+			<li key={a.id}>
+				<div>
+					<strong>{a.artist}</strong>
+					<span>{a.title}</span>
+				</div>
+				<button
+					type="button"
+					className={included ? "btn-quiet" : ""}
+					disabled={!included && spaces === 0}
+					aria-label={`${action} ${a.title}`}
+					onClick={() =>
+						save({
+							selected_ids: included
+								? ids.filter((id) => id !== a.id)
+								: [...ids, a.id],
+							list_length: limit,
+						})
+					}
+				>
+					{action}
+				</button>
+			</li>
 		);
 	}
-	async function save() {
-		try {
-			await fetchJson(`/rankings/${year}`, {
-				method: "PUT",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({
-					album_ids: ordered.map((a) => a.id),
-					list_length: length,
-				}),
-			});
-			setStatus("Ranking saved");
-		} catch {
-			setStatus("Could not save ranking. Try again.");
-		}
-	}
 	return (
-		<section>
-			<h1>Best of the year</h1>
-			<p>
-				Drag albums into your top list, or use the buttons. Freeze saves your
-				ranking.
-			</p>
-			<form
-				onSubmit={(e) => {
-					e.preventDefault();
-					const n = Number(yearDraft);
-					if (n >= 1900 && n <= 2100) setParam(String(n));
-				}}
-			>
-				<label>
-					Year{" "}
-					<input
-						type="number"
-						min="1900"
-						max="2100"
-						value={yearDraft}
-						onChange={(e) => setYearDraft(e.target.value)}
-					/>
-				</label>{" "}
-				<button type="submit">Choose year</button>
-			</form>
-			<label>
-				Top{" "}
-				<input
-					type="number"
-					min="1"
-					max="10000"
-					value={length}
-					onChange={(e) => {
-						setAlbums(ordered);
-						setLength(Math.max(1, Number(e.target.value)));
-						setStatus("Unsaved changes");
+		<section className="best-year">
+			<PageHeader title={`Best of ${year}`}>
+				<form
+					onSubmit={(e) => {
+						e.preventDefault();
+						choose(draft);
 					}}
-				/>
-			</label>{" "}
-			<button
-				type="button"
-				disabled={
-					!albums.length ||
-					status === "Loading…" ||
-					status === "Could not load ranking."
-				}
-				onClick={save}
-			>
-				Freeze ranking
-			</button>
-			<p role="status">{status}</p>
-			{!albums.length ? (
-				<p>No albums found for {year}.</p>
-			) : (
-				<DndContext
-					sensors={sensors}
-					collisionDetection={closestCenter}
-					onDragEnd={dragEnd}
 				>
-					<SortableContext
-						items={ordered.map((a) => a.id)}
-						strategy={verticalListSortingStrategy}
+					<label>
+						Year{" "}
+						<input
+							type="number"
+							min="1900"
+							max="2100"
+							required
+							value={draft}
+							onChange={(e) => setDraft(e.target.value)}
+						/>
+					</label>
+					<button
+						type="submit"
+						disabled={
+							status === "saving" ||
+							status === "error" ||
+							Number(draft) === year
+						}
 					>
-						<h2>Top {length}</h2>
-						<ol aria-label="Ranked albums">
-							{ranked.map((a, i) => (
-								<AlbumRow
-									key={a.id}
-									album={a}
-									index={i}
-									ranked
-									onMove={(delta) => reorder(i, i + delta)}
-									onAdd={() => {}}
-								/>
-							))}
-						</ol>
-						<h2>Other albums</h2>
-						<ul aria-label="Other albums" style={{ paddingLeft: 0 }}>
-							{remaining.map((a, i) => (
-								<AlbumRow
-									key={a.id}
-									album={a}
-									index={i}
-									ranked={false}
-									onMove={() => {}}
-									onAdd={() =>
-										reorder(ranked.length + i, Math.max(0, ranked.length - 1))
-									}
-								/>
-							))}
-						</ul>
-					</SortableContext>
-				</DndContext>
+						Go
+					</button>
+				</form>
+			</PageHeader>
+			{failed ? (
+				<ErrorState what="year list" onRetry={() => retry((n) => n + 1)} />
+			) : !data ? (
+				<Loading rows={5} />
+			) : (
+				<>
+					<div className="best-settings">
+						<label>
+							List size{" "}
+							<input
+								type="number"
+								min={Math.max(1, ids.length)}
+								max="10000"
+								value={size}
+								onChange={(e) => setSize(e.target.value)}
+								onBlur={applySize}
+								onKeyDown={(e) => {
+									if (e.key === "Enter") e.currentTarget.blur();
+								}}
+							/>
+						</label>
+						<span role="status">
+							{status === "error"
+								? "Could not save."
+								: status === "saving"
+									? "Saving…"
+									: status === "saved"
+										? "Saved"
+										: "Changes save automatically"}
+						</span>
+						{status === "error" && (
+							<button
+								type="button"
+								onClick={() => save({ selected_ids: ids, list_length: limit })}
+							>
+								Retry save
+							</button>
+						)}
+					</div>
+					{tooSmall && (
+						<p role="alert">
+							Remove {ids.length - Number(size)} first to reduce the list to{" "}
+							{size}.
+						</p>
+					)}
+					{!validSize && (
+						<p role="alert">Choose a whole number from 1 to 10,000.</p>
+					)}
+					<div className="best-columns">
+						<section>
+							<header>
+								<h2>In</h2>
+								<span>
+									{ids.length} / {limit}
+								</span>
+							</header>
+							<p className="best-hint">
+								{spaces === 0
+									? "List full. Remove a pick or increase the size."
+									: `${spaces} open ${spaces === 1 ? "spot" : "spots"}. Pick from Out.`}
+							</p>
+							<ul aria-label="In">{inside.map(row)}</ul>
+							{!inside.length && <p className="best-empty">No picks yet.</p>}
+						</section>
+						<section>
+							<header>
+								<h2>Out</h2>
+								<span>{outside.length}</span>
+							</header>
+							<input
+								type="search"
+								className="filter-input"
+								aria-label="Search Out"
+								placeholder="Find an artist or album"
+								value={query}
+								onChange={(e) => setQuery(e.target.value)}
+							/>
+							<ul aria-label="Out">{shown.map(row)}</ul>
+							{!shown.length && (
+								<p className="best-empty">
+									{!albums.length
+										? `No albums found for ${year}.`
+										: outside.length
+											? "No matching albums."
+											: "All albums are in."}
+								</p>
+							)}
+						</section>
+					</div>
+				</>
 			)}
 		</section>
 	);
