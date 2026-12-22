@@ -40,8 +40,8 @@ from mcm.models import (
     MediaKind,
     PendingImport,
     PlayHistory,
+    PlaylistNavidromeSync,
     Provenance,
-    RadioNavidromeSync,
     RecordBox,
     SeenRelease,
     SpotifyAuth,
@@ -56,10 +56,11 @@ from mcm.radio_schedules import (
 
 # Every table the app owns, children first. alembic_version is deliberately absent.
 _TABLES = (
-    "radio_navidrome_sync",
-    "radio_schedule_item",
-    "radio_schedule_session",
+    "playlist_navidrome_sync",
+    "playlist_item",
+    "playlist_session",
     "radio_schedule",
+    "playlist",
     "beets_track_cache",
     "record_box",
     "box",
@@ -1158,11 +1159,13 @@ def radio(service: RadioScheduleService, seeder: Seeder, session: Session) -> No
         if sched is None:
             continue
         session.add(
-            RadioNavidromeSync(
-                schedule_id=sched.id,
+            PlaylistNavidromeSync(
+                playlist_id=sched.playlist_id,
                 enabled=status != "disabled",
                 status=status,
-                playlist_id=f"pl-{sched.schedule_date:%Y%m%d}" if status == "synced" else None,
+                remote_playlist_id=f"pl-{sched.schedule_date:%Y%m%d}"
+                if status == "synced"
+                else None,
                 last_synced_at=now - timedelta(hours=2 - offset) if status == "synced" else None,
                 last_attempt_at=now - timedelta(minutes=30) if status != "disabled" else None,
                 error="3 tracks had no exact path match in Navidrome"

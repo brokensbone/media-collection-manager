@@ -18,10 +18,11 @@ from mcm.models import (
     JobRun,
     PendingImport,
     PlayHistory,
-    RadioNavidromeSync,
+    Playlist,
+    PlaylistItem,
+    PlaylistNavidromeSync,
+    PlaylistSession,
     RadioSchedule,
-    RadioScheduleItem,
-    RadioScheduleSession,
     RecordBox,
     SeenRelease,
     TelegramWorklistOffer,
@@ -52,10 +53,11 @@ def clean_album_tables(pg_session_factory: sessionmaker[Session]) -> sessionmake
         session.execute(delete(AutofileRun))
         session.execute(delete(TelegramWorklistOffer))
         session.execute(delete(TelegramWorklistState))
-        session.execute(delete(RadioNavidromeSync))
-        session.execute(delete(RadioScheduleItem))
-        session.execute(delete(RadioScheduleSession))
+        session.execute(delete(PlaylistNavidromeSync))
+        session.execute(delete(PlaylistItem))
+        session.execute(delete(PlaylistSession))
         session.execute(delete(RadioSchedule))
+        session.execute(delete(Playlist))
         session.execute(delete(UpgradeDecision))
         session.execute(delete(WorkerEvent))
         session.execute(delete(BeetsTrackCache))

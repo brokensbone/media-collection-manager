@@ -26,6 +26,9 @@ playlist ID, last attempt/success, last successful track count, error and unmatc
 file paths. States are `disabled`, `pending`, `synced`, and `error`; errors retry on the next
 poll. Without worker configuration, requests remain pending.
 
+The destination belongs to the programme's playlist. If several dates share a playlist, they
+share one Navidrome copy and one status.
+
 Set `{"enabled": false}` to stop future syncs. This retains the remote playlist and its saved
 ID, so enabling again updates the same copy. No MPD action selects or syncs to Navidrome.
 

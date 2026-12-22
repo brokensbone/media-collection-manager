@@ -4,6 +4,7 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from mcm.adapters.beets import BeetsAlbum, BeetsTrack
@@ -320,17 +321,46 @@ def test_virtual_paths_are_rejected_before_playlist_writes() -> None:
 def test_two_workers_cannot_claim_the_same_programme(
     clean_album_tables: sessionmaker[Session],
 ) -> None:
-    from sqlalchemy import select
-
-    from mcm.models import RadioNavidromeSync
+    from mcm.models import PlaylistNavidromeSync
 
     programme(clean_album_tables)
     service = NavidromeSyncService(clean_album_tables)
     service.select(DAY, True)
     server = Server()
     with clean_album_tables() as session:
-        session.scalar(select(RadioNavidromeSync).with_for_update())
+        session.scalar(select(PlaylistNavidromeSync).with_for_update())
         service.sync_pending(server.client())
         assert all(endpoint == "search3" for endpoint, _ in server.calls)
     service.sync_pending(server.client())
     assert service.status(DAY).status == "synced"  # type: ignore[union-attr]
+
+
+def test_days_sharing_a_playlist_share_edits_and_one_remote_copy(
+    clean_album_tables: sessionmaker[Session],
+) -> None:
+    from mcm.models import RadioSchedule
+
+    sf = clean_album_tables
+    programme(sf)
+    other = date(2026, 10, 20)
+    with sf() as session:
+        original = session.scalars(select(RadioSchedule)).one()
+        session.add(RadioSchedule(schedule_date=other, playlist_id=original.playlist_id))
+        session.commit()
+    service = NavidromeSyncService(sf)
+    service.select(other, True)
+    server = Server()
+    service.sync_pending(server.client())
+    programme(sf, reverse=True)  # edits DAY
+    assert service.status(other).status == "pending"  # type: ignore[union-attr]
+    service.sync_pending(server.client())
+    assert server.playlist == ["b", "a"]
+    assert service.status(DAY) == service.status(other)
+
+    radio = RadioScheduleService(sf)
+    assert radio.playable_paths(other) == ["A/two.flac", "A/one.flac"]
+    shared = radio.get(other)
+    assert shared and shared.schedule_date == other
+    assert shared.sessions == radio.get(DAY).sessions  # type: ignore[union-attr]
+    first, second = radio.list_schedules()
+    assert first.duration_seconds == second.duration_seconds == 200
