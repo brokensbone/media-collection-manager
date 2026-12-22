@@ -9,10 +9,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from .models import (
     BeetsAlbumCache,
     BeetsTrackCache,
-    RadioNavidromeSync,
+    Playlist,
+    PlaylistItem,
+    PlaylistNavidromeSync,
+    PlaylistSession,
     RadioSchedule,
-    RadioScheduleItem,
-    RadioScheduleSession,
 )
 
 
@@ -81,6 +82,53 @@ class ScheduleSummary:
     duration_seconds: float
 
 
+def radio_playlist_name(schedule_date: date) -> str:
+    return f"MCM Radio — {schedule_date.isoformat()}"
+
+
+def playlist_paths(session: Session, playlist_id: int) -> list[str]:
+    """Expand a playlist into its playable file paths, in order."""
+    sessions = session.scalars(
+        select(PlaylistSession)
+        .where(PlaylistSession.playlist_id == playlist_id)
+        .order_by(PlaylistSession.position)
+    ).all()
+    paths: list[str] = []
+    for segment in sessions:
+        selections = session.scalars(
+            select(PlaylistItem)
+            .where(PlaylistItem.session_id == segment.id)
+            .order_by(PlaylistItem.position)
+        ).all()
+        if not selections:
+            raise ScheduleError(f"session {segment.position + 1} has no selections")
+        for selection in selections:
+            if selection.kind == "track":
+                track = session.get(BeetsTrackCache, selection.item_id)
+                if track is None or not track.path:
+                    raise ScheduleError(f"unavailable playable track {selection.item_id}")
+                paths.append(track.path)
+            elif selection.kind == "album":
+                tracks = session.scalars(
+                    select(BeetsTrackCache)
+                    .where(BeetsTrackCache.beets_id == selection.beets_id)
+                    .order_by(
+                        BeetsTrackCache.disc.nulls_last(),
+                        BeetsTrackCache.track.nulls_last(),
+                    )
+                ).all()
+                if not tracks:
+                    raise ScheduleError(f"unavailable playable album {selection.beets_id}")
+                if any(not track.path for track in tracks):
+                    raise ScheduleError(f"unavailable playable album {selection.beets_id}")
+                paths.extend(track.path for track in tracks)
+            else:
+                raise ScheduleError(f"unknown schedule selection kind {selection.kind}")
+    if not paths:
+        raise ScheduleError("schedule has no playable tracks")
+    return paths
+
+
 class RadioScheduleService:
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._sf = session_factory
@@ -96,34 +144,31 @@ class RadioScheduleService:
                 .subquery()
             )
             duration = case(
-                (RadioScheduleItem.kind == "track", BeetsTrackCache.duration_seconds),
-                (RadioScheduleItem.kind == "album", album_durations.c.duration),
+                (PlaylistItem.kind == "track", BeetsTrackCache.duration_seconds),
+                (PlaylistItem.kind == "album", album_durations.c.duration),
                 else_=None,
             )
             rows = session.execute(
                 select(
                     RadioSchedule.schedule_date,
-                    RadioSchedule.note,
-                    func.count(distinct(RadioScheduleSession.id)),
+                    Playlist.note,
+                    func.count(distinct(PlaylistSession.id)),
                     func.coalesce(func.sum(duration), 0.0),
                 )
-                .outerjoin(
-                    RadioScheduleSession, RadioScheduleSession.schedule_id == RadioSchedule.id
-                )
-                .outerjoin(
-                    RadioScheduleItem, RadioScheduleItem.session_id == RadioScheduleSession.id
-                )
+                .join(Playlist, Playlist.id == RadioSchedule.playlist_id)
+                .outerjoin(PlaylistSession, PlaylistSession.playlist_id == Playlist.id)
+                .outerjoin(PlaylistItem, PlaylistItem.session_id == PlaylistSession.id)
                 .outerjoin(
                     BeetsTrackCache,
-                    (RadioScheduleItem.kind == "track")
-                    & (RadioScheduleItem.item_id == BeetsTrackCache.item_id),
+                    (PlaylistItem.kind == "track")
+                    & (PlaylistItem.item_id == BeetsTrackCache.item_id),
                 )
                 .outerjoin(
                     album_durations,
-                    (RadioScheduleItem.kind == "album")
-                    & (RadioScheduleItem.beets_id == album_durations.c.beets_id),
+                    (PlaylistItem.kind == "album")
+                    & (PlaylistItem.beets_id == album_durations.c.beets_id),
                 )
-                .group_by(RadioSchedule.id, RadioSchedule.schedule_date, RadioSchedule.note)
+                .group_by(RadioSchedule.id, RadioSchedule.schedule_date, Playlist.note)
                 .order_by(RadioSchedule.schedule_date.desc())
             ).all()
             return [
@@ -150,67 +195,31 @@ class RadioScheduleService:
             )
             if schedule is None:
                 return None
-            sessions = session.scalars(
-                select(RadioScheduleSession)
-                .where(RadioScheduleSession.schedule_id == schedule.id)
-                .order_by(RadioScheduleSession.position)
-            ).all()
-            paths: list[str] = []
-            for segment in sessions:
-                selections = session.scalars(
-                    select(RadioScheduleItem)
-                    .where(RadioScheduleItem.session_id == segment.id)
-                    .order_by(RadioScheduleItem.position)
-                ).all()
-                if not selections:
-                    raise ScheduleError(f"session {segment.position + 1} has no selections")
-                for selection in selections:
-                    if selection.kind == "track":
-                        track = session.get(BeetsTrackCache, selection.item_id)
-                        if track is None or not track.path:
-                            raise ScheduleError(f"unavailable playable track {selection.item_id}")
-                        paths.append(track.path)
-                    elif selection.kind == "album":
-                        tracks = session.scalars(
-                            select(BeetsTrackCache)
-                            .where(BeetsTrackCache.beets_id == selection.beets_id)
-                            .order_by(
-                                BeetsTrackCache.disc.nulls_last(),
-                                BeetsTrackCache.track.nulls_last(),
-                            )
-                        ).all()
-                        if not tracks:
-                            raise ScheduleError(f"unavailable playable album {selection.beets_id}")
-                        if any(not track.path for track in tracks):
-                            raise ScheduleError(f"unavailable playable album {selection.beets_id}")
-                        paths.extend(track.path for track in tracks)
-                    else:
-                        raise ScheduleError(f"unknown schedule selection kind {selection.kind}")
-            if not paths:
-                raise ScheduleError("schedule has no playable tracks")
-            return paths
+            return playlist_paths(session, schedule.playlist_id)
 
     def replace(self, schedule_date: date, input: ScheduleInput) -> ScheduleView:
+        """Edit the day's playlist, creating one for a new day. Days sharing it change too."""
         self._validate(input)
         with self._sf() as session:
             schedule = session.scalar(
                 select(RadioSchedule).where(RadioSchedule.schedule_date == schedule_date)
             )
             if schedule is None:
-                schedule = RadioSchedule(schedule_date=schedule_date, note=input.note)
-                session.add(schedule)
+                playlist = Playlist(name=radio_playlist_name(schedule_date), note=input.note)
+                session.add(playlist)
                 session.flush()
+                schedule = RadioSchedule(schedule_date=schedule_date, playlist_id=playlist.id)
+                session.add(schedule)
             else:
+                playlist = session.get_one(Playlist, schedule.playlist_id)
                 session.execute(
-                    delete(RadioScheduleSession).where(
-                        RadioScheduleSession.schedule_id == schedule.id
-                    )
+                    delete(PlaylistSession).where(PlaylistSession.playlist_id == playlist.id)
                 )
-                schedule.note = input.note
+                playlist.note = input.note
 
             for session_position, session_input in enumerate(input.sessions):
-                row = RadioScheduleSession(
-                    schedule_id=schedule.id,
+                row = PlaylistSession(
+                    playlist_id=playlist.id,
                     position=session_position,
                     kind=session_input.kind,
                     title=session_input.title.strip(),
@@ -221,7 +230,7 @@ class RadioScheduleService:
                 session.flush()
                 for item_position, item in enumerate(session_input.items):
                     session.add(
-                        RadioScheduleItem(
+                        PlaylistItem(
                             session_id=row.id,
                             position=item_position,
                             kind=item.kind,
@@ -229,12 +238,12 @@ class RadioScheduleService:
                             item_id=item.item_id,
                         )
                     )
-            # This durable queue survives API/worker restarts. Only opted-in days are queued.
+            # This durable queue survives API/worker restarts. Only opted-in playlists are queued.
             session.execute(
-                update(RadioNavidromeSync)
+                update(PlaylistNavidromeSync)
                 .where(
-                    RadioNavidromeSync.schedule_id == schedule.id,
-                    RadioNavidromeSync.enabled.is_(True),
+                    PlaylistNavidromeSync.playlist_id == playlist.id,
+                    PlaylistNavidromeSync.enabled.is_(True),
                 )
                 .values(status="pending", error=None, unmatched_paths=[])
             )
@@ -264,24 +273,25 @@ class RadioScheduleService:
                         raise ScheduleError(f"unknown playable album {item.beets_id}")
 
     def _view(self, session: Session, schedule: RadioSchedule) -> ScheduleView:
+        playlist = session.get_one(Playlist, schedule.playlist_id)
         sessions = session.scalars(
-            select(RadioScheduleSession)
-            .where(RadioScheduleSession.schedule_id == schedule.id)
-            .order_by(RadioScheduleSession.position)
+            select(PlaylistSession)
+            .where(PlaylistSession.playlist_id == playlist.id)
+            .order_by(PlaylistSession.position)
         ).all()
         segments = [self._session_view(session, row) for row in sessions]
         return ScheduleView(
             schedule_date=schedule.schedule_date,
-            note=schedule.note,
+            note=playlist.note,
             duration_seconds=sum(s.duration_seconds for s in segments),
             sessions=segments,
         )
 
-    def _session_view(self, session: Session, row: RadioScheduleSession) -> ScheduleSessionView:
+    def _session_view(self, session: Session, row: PlaylistSession) -> ScheduleSessionView:
         rows = session.scalars(
-            select(RadioScheduleItem)
-            .where(RadioScheduleItem.session_id == row.id)
-            .order_by(RadioScheduleItem.position)
+            select(PlaylistItem)
+            .where(PlaylistItem.session_id == row.id)
+            .order_by(PlaylistItem.position)
         ).all()
         items = [self._item_view(session, item) for item in rows]
         return ScheduleSessionView(
@@ -294,7 +304,7 @@ class RadioScheduleService:
             items=items,
         )
 
-    def _item_view(self, session: Session, item: RadioScheduleItem) -> ScheduleItemView:
+    def _item_view(self, session: Session, item: PlaylistItem) -> ScheduleItemView:
         if item.kind == "track":
             track = session.get(BeetsTrackCache, item.item_id)
             if track is None:

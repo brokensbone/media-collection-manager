@@ -289,13 +289,16 @@ class BeetsTrackCache(Base):
     path: Mapped[str]
 
 
-class RadioSchedule(Base):
-    """A radio day. Selections use Beets identifiers, never file paths."""
+class Playlist(Base):
+    """An ordered selection, independent of any date. Uses Beets identifiers, never file paths.
 
-    __tablename__ = "radio_schedule"
+    `name` is also the remote playlist name, which Navidrome sync uses to recover a lost create.
+    """
+
+    __tablename__ = "playlist"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    schedule_date: Mapped[date] = mapped_column(Date, unique=True, index=True)
+    name: Mapped[str]
     note: Mapped[str | None] = mapped_column(default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -303,17 +306,31 @@ class RadioSchedule(Base):
     )
 
 
-class RadioNavidromeSync(Base):
-    """One independent destination choice per programme; no row means not selected."""
+class RadioSchedule(Base):
+    """The playlist chosen for a radio day. Several days may share one playlist."""
 
-    __tablename__ = "radio_navidrome_sync"
+    __tablename__ = "radio_schedule"
 
-    schedule_id: Mapped[int] = mapped_column(
-        ForeignKey("radio_schedule.id", ondelete="CASCADE"), primary_key=True
+    id: Mapped[int] = mapped_column(primary_key=True)
+    schedule_date: Mapped[date] = mapped_column(Date, unique=True, index=True)
+    playlist_id: Mapped[int] = mapped_column(ForeignKey("playlist.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class PlaylistNavidromeSync(Base):
+    """One independent destination choice per playlist; no row means not selected."""
+
+    __tablename__ = "playlist_navidrome_sync"
+
+    playlist_id: Mapped[int] = mapped_column(
+        ForeignKey("playlist.id", ondelete="CASCADE"), primary_key=True
     )
     enabled: Mapped[bool] = mapped_column(default=True)
     status: Mapped[str] = mapped_column(default="pending")
-    playlist_id: Mapped[str | None] = mapped_column(default=None)
+    remote_playlist_id: Mapped[str | None] = mapped_column(default=None)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     error: Mapped[str | None] = mapped_column(default=None)
@@ -321,12 +338,12 @@ class RadioNavidromeSync(Base):
     track_count: Mapped[int] = mapped_column(default=0)
 
 
-class RadioScheduleSession(Base):
-    __tablename__ = "radio_schedule_session"
+class PlaylistSession(Base):
+    __tablename__ = "playlist_session"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    schedule_id: Mapped[int] = mapped_column(
-        ForeignKey("radio_schedule.id", ondelete="CASCADE"), index=True
+    playlist_id: Mapped[int] = mapped_column(
+        ForeignKey("playlist.id", ondelete="CASCADE"), index=True
     )
     position: Mapped[int]
     kind: Mapped[str]  # track_hour or album_session
@@ -335,12 +352,12 @@ class RadioScheduleSession(Base):
     note: Mapped[str | None] = mapped_column(default=None)
 
 
-class RadioScheduleItem(Base):
-    __tablename__ = "radio_schedule_item"
+class PlaylistItem(Base):
+    __tablename__ = "playlist_item"
 
     id: Mapped[int] = mapped_column(primary_key=True)
     session_id: Mapped[int] = mapped_column(
-        ForeignKey("radio_schedule_session.id", ondelete="CASCADE"), index=True
+        ForeignKey("playlist_session.id", ondelete="CASCADE"), index=True
     )
     position: Mapped[int]
     kind: Mapped[str]  # track or album
