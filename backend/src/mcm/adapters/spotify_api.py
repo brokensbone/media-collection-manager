@@ -80,6 +80,44 @@ class HttpxSpotifyApiClient:
         items = data.get("tracks", {}).get("items", [])
         return [_track(t, t.get("album", {}).get("name", "")) for t in items if t and t.get("id")]
 
+    def track(self, access_token: str, track_id: str) -> SpotifyTrack | None:
+        headers = {"Authorization": f"Bearer {access_token}"}
+        try:
+            data = self._get_json(
+                f"{self._api_url}/tracks/{track_id}?market={self._market}", headers
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code in {400, 404}:
+                return None
+            raise
+        return _track(data, data.get("album", {}).get("name", ""))
+
+    def create_private_playlist(self, access_token: str, name: str, description: str) -> str:
+        # Not retried here: a lost response may still have created the playlist.
+        resp = httpx.post(
+            f"{self._api_url}/me/playlists",
+            headers={"Authorization": f"Bearer {access_token}"},
+            json={"name": name, "description": description, "public": False},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        return str(resp.json()["id"])
+
+    def replace_playlist_tracks(
+        self, access_token: str, playlist_id: str, track_ids: list[str]
+    ) -> None:
+        """Replace the whole playlist. Spotify takes 100 tracks a request, so the first request
+        replaces and the rest append. A failure part-way leaves it short until the next sync."""
+        for start in range(0, len(track_ids), 100):
+            resp = httpx.request(
+                "POST" if start else "PUT",
+                f"{self._api_url}/playlists/{playlist_id}/items",
+                headers={"Authorization": f"Bearer {access_token}"},
+                json={"uris": [f"spotify:track:{t}" for t in track_ids[start : start + 100]]},
+                timeout=30,
+            )
+            resp.raise_for_status()
+
     def followed_artist_ids(self, access_token: str) -> list[str]:
         headers = {"Authorization": f"Bearer {access_token}"}
         url: str | None = f"{self._api_url}/me/following?type=artist&limit=50"

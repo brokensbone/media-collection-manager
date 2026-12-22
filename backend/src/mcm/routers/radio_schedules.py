@@ -16,11 +16,12 @@ from ..radio_schedules import (
     ScheduleView,
 )
 from ..spotify_match import PlaylistPreview, SpotifyMatchService
+from ..spotify_sync import SpotifyDestinationService, SpotifySyncView
 
 router = APIRouter(prefix="/radio/schedules", tags=["radio"])
 
 
-class NavidromeDestinationBody(BaseModel):
+class DestinationBody(BaseModel):
     enabled: bool = True
 
 
@@ -35,9 +36,27 @@ def navidrome_status(schedule_date: date, request: Request) -> NavidromeSyncView
 
 @router.put("/{schedule_date}/navidrome", status_code=202)
 def select_navidrome(
-    schedule_date: date, body: NavidromeDestinationBody, request: Request
+    schedule_date: date, body: DestinationBody, request: Request
 ) -> NavidromeSyncView:
     service: NavidromeSyncService = request.app.state.navidrome_sync_service
+    result = service.select(schedule_date, body.enabled)
+    if result is None:
+        raise HTTPException(status_code=404, detail="No schedule for this date")
+    return result
+
+
+@router.get("/{schedule_date}/spotify")
+def spotify_status(schedule_date: date, request: Request) -> SpotifySyncView:
+    service: SpotifyDestinationService = request.app.state.spotify_destination_service
+    result = service.status(schedule_date)
+    if result is None:
+        raise HTTPException(status_code=404, detail="No schedule for this date")
+    return result
+
+
+@router.put("/{schedule_date}/spotify", status_code=202)
+def select_spotify(schedule_date: date, body: DestinationBody, request: Request) -> SpotifySyncView:
+    service: SpotifyDestinationService = request.app.state.spotify_destination_service
     result = service.select(schedule_date, body.enabled)
     if result is None:
         raise HTTPException(status_code=404, detail="No schedule for this date")

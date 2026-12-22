@@ -49,6 +49,7 @@ class MatchStatus(StrEnum):
     matched = "matched"
     ambiguous = "ambiguous"
     missing = "missing"
+    skipped = "skipped"  # left out by a saved correction
 
 
 @dataclass

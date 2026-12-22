@@ -22,9 +22,11 @@ from mcm.models import (
     PlaylistItem,
     PlaylistNavidromeSync,
     PlaylistSession,
+    PlaylistSpotifySync,
     RadioSchedule,
     RecordBox,
     SeenRelease,
+    SpotifyTrackCorrection,
     TelegramWorklistOffer,
     TelegramWorklistState,
     UpgradeDecision,
@@ -54,6 +56,8 @@ def clean_album_tables(pg_session_factory: sessionmaker[Session]) -> sessionmake
         session.execute(delete(TelegramWorklistOffer))
         session.execute(delete(TelegramWorklistState))
         session.execute(delete(PlaylistNavidromeSync))
+        session.execute(delete(PlaylistSpotifySync))
+        session.execute(delete(SpotifyTrackCorrection))
         session.execute(delete(PlaylistItem))
         session.execute(delete(PlaylistSession))
         session.execute(delete(RadioSchedule))

@@ -65,6 +65,42 @@ API reference: [OpenSubsonic playlists](https://opensubsonic.netlify.app/docs/en
 [catalogue pagination](https://opensubsonic.netlify.app/docs/endpoints/search3/),
 [API-key authentication](https://opensubsonic.netlify.app/docs/extensions/apikeyauth/).
 
+## Optional private Spotify playlists
+
+Any radio programme's playlist can also be kept as a private Spotify playlist. None are selected
+by default. The Spotify login needs the `playlist-modify-private` scope: a login saved before
+this was added must be renewed once at `/auth/spotify/login`. If the deployment sets
+`MCM_SPOTIFY_SCOPES`, add the scope there too.
+
+```http
+PUT /radio/schedules/2026-12-22/spotify
+Content-Type: application/json
+
+{"enabled": true}
+```
+
+The worker matches the tracks, creates the playlist on first use and then replaces its contents
+after every edit in MCM. Changes made in Spotify are overwritten. Tracks that are not clearly on
+Spotify are left out. `GET` on the same path returns the status, playlist link and the `skipped`
+tracks with reasons and near misses. Repeating the `PUT` retries straight away; failures otherwise
+retry after 15 minutes. If nothing matches, the existing playlist is left alone.
+`{"enabled": false}` stops syncing and leaves the Spotify playlist in place.
+
+To correct a track, use its `item_id`. Corrections survive library refreshes:
+
+```http
+PUT /radio/spotify/corrections/9376
+Content-Type: application/json
+
+{"track": "https://open.spotify.com/track/..."}
+```
+
+Send `{"skip": true}` to always leave it out, or `DELETE` to go back to automatic matching.
+
+Two limits: playlists over 100 tracks take several requests, so a failure part-way leaves one
+short until the next sync. If Spotify creates a playlist but its reply is lost, the retry creates
+another, and the empty one needs deleting by hand.
+
 Two self-contained Docker Compose setups, each a plain `docker compose up -d` from its own
 directory (they share the [`Dockerfile`](Dockerfile)):
 

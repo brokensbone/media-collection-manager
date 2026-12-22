@@ -39,6 +39,16 @@ class SpotifyTrackLookup(Protocol):
 
     def search_tracks(self, access_token: str, title: str, artist: str) -> list[SpotifyTrack]: ...
 
+    def track(self, access_token: str, track_id: str) -> SpotifyTrack | None: ...
+
+
+class SpotifyPlaylistWriter(Protocol):
+    def create_private_playlist(self, access_token: str, name: str, description: str) -> str: ...
+
+    def replace_playlist_tracks(
+        self, access_token: str, playlist_id: str, track_ids: list[str]
+    ) -> None: ...
+
 
 class SpotifyApiClient(Protocol):
     """Read-only Spotify data we depend on (SPEC §4). Base URL is injected (§14)."""

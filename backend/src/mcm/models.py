@@ -338,6 +338,39 @@ class PlaylistNavidromeSync(Base):
     track_count: Mapped[int] = mapped_column(default=0)
 
 
+class PlaylistSpotifySync(Base):
+    """A playlist's private Spotify copy; no row means not selected."""
+
+    __tablename__ = "playlist_spotify_sync"
+
+    playlist_id: Mapped[int] = mapped_column(
+        ForeignKey("playlist.id", ondelete="CASCADE"), primary_key=True
+    )
+    enabled: Mapped[bool] = mapped_column(default=True)
+    status: Mapped[str] = mapped_column(default="pending")
+    # Goes up with every change that needs a sync, so a sync can tell it was overtaken.
+    revision: Mapped[int] = mapped_column(default=0)
+    remote_playlist_id: Mapped[str | None] = mapped_column(default=None)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    error: Mapped[str | None] = mapped_column(default=None)
+    track_count: Mapped[int] = mapped_column(default=0)
+    skipped: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+
+
+class SpotifyTrackCorrection(Base):
+    """A hand-made answer for one library track. Keyed by Beets item id with no foreign key,
+    because the track cache is rebuilt on every refresh."""
+
+    __tablename__ = "spotify_track_correction"
+
+    item_id: Mapped[str] = mapped_column(primary_key=True)
+    # Beets can give a deleted item's id to a new one, so a correction needs the title too.
+    title: Mapped[str]
+    spotify_track_id: Mapped[str | None] = mapped_column(default=None)  # null: always skip
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class PlaylistSession(Base):
     __tablename__ = "playlist_session"
 

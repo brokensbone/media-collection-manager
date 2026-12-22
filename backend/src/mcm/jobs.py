@@ -28,6 +28,7 @@ from .factories import (
     build_ownership_reconciler,
     build_play_history_service,
     build_resolution_service,
+    build_spotify_sync_service,
     build_telegram_worklist_poller,
     build_watchdir_detection_service,
 )
@@ -44,6 +45,12 @@ def sync_navidrome_once(settings: Settings) -> None:
     with heartbeat(session_factory, "navidrome"):
         with httpx.Client(timeout=30) as client:
             NavidromeSyncService(session_factory).sync_pending(NavidromeClient(settings, client))
+
+
+def sync_spotify_playlists_once(settings: Settings) -> None:
+    session_factory = _session_factory(settings)
+    with heartbeat(session_factory, "spotify_playlists"):
+        build_spotify_sync_service(settings, session_factory).sync_pending()
 
 
 @contextmanager

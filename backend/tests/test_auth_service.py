@@ -78,3 +78,12 @@ def test_status_reports_countdown() -> None:
     status = _service(store, StubSpotifyAuthClient()).status()
     assert status.connected is True
     assert status.reauth_in_days == 83
+
+
+def test_has_scope_reflects_the_saved_login_not_current_settings() -> None:
+    store = FakeTokenStore()
+    svc = _service(store, StubSpotifyAuthClient())
+    assert not svc.has_scope("user-library-read")
+    svc.complete_login("code")
+    assert svc.has_scope("user-library-read")
+    assert not svc.has_scope("playlist-modify-private")

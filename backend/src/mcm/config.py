@@ -20,7 +20,8 @@ class Settings(BaseSettings):
     spotify_client_id: str = ""
     spotify_client_secret: str = ""
     spotify_redirect_uri: str = "http://127.0.0.1:8000/auth/spotify/callback"
-    spotify_scopes: str = "user-library-read user-library-modify"  # modify: Save/Want (§6b)
+    # library-modify: Save/Want (§6b). playlist-modify-private: Spotify playlist sync.
+    spotify_scopes: str = "user-library-read user-library-modify playlist-modify-private"
     spotify_accounts_url: str = "https://accounts.spotify.com"
     spotify_api_url: str = "https://api.spotify.com/v1"
     # Country for artist-album lookups (§6b). Without it Spotify returns per-market duplicate
@@ -104,6 +105,7 @@ class Settings(BaseSettings):
     # Optional prefix in Subsonic song paths, stripped before exact relative-path matching.
     navidrome_path_prefix: str = ""
     navidrome_music_folder_id: str = ""
+    spotify_sync_poll_seconds: int = 60
     radio_timezone: str = "Europe/London"
     # The Tasks view shows completed imports (imported/skipped) from this many days back; older
     # completed imports live in the archive (reached from Tasks), not the default task list.

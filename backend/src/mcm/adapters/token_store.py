@@ -14,6 +14,7 @@ class StoredAuth:
     refresh_token: str | None
     access_expires_at: datetime | None
     authorized_at: datetime | None
+    scopes: str | None = None
 
 
 class TokenStore:
@@ -32,6 +33,7 @@ class TokenStore:
                 refresh_token=row.refresh_token,
                 access_expires_at=row.access_expires_at,
                 authorized_at=row.authorized_at,
+                scopes=row.scopes,
             )
 
     def save_authorization(

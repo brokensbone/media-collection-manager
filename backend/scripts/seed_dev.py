@@ -57,6 +57,8 @@ from mcm.radio_schedules import (
 # Every table the app owns, children first. alembic_version is deliberately absent.
 _TABLES = (
     "playlist_navidrome_sync",
+    "playlist_spotify_sync",
+    "spotify_track_correction",
     "playlist_item",
     "playlist_session",
     "radio_schedule",
@@ -606,7 +608,7 @@ class Seeder:
                 refresh_token="dev-seed-refresh-token",
                 access_expires_at=self.now + timedelta(minutes=40),
                 authorized_at=self.ago(days=97),
-                scopes="user-library-read user-library-modify",
+                scopes="user-library-read user-library-modify playlist-modify-private",
             )
         )
 
