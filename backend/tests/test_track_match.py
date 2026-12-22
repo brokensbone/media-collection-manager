@@ -27,6 +27,8 @@ def _spotify(id: str = "s1", title: str = "Song", seconds: float = 200, **extra)
         ("Song feat. Someone", "Song", True),
         ("Song", "Song - 2011 Remaster", True),
         ("Song", "Song (Remastered 2009)", True),
+        ("Soma (Original Mix)", "Soma", True),
+        ("Soma (Original Mix)", "Soma (Dub Mix)", False),
         ("Song", "Song - Live", False),
         ("Song", "Song (Radio Edit)", False),
         ("Gem Lingo", "Gem Lingo (ovr now)", False),
@@ -92,3 +94,19 @@ def test_equal_candidates_are_settled_by_isrc_album_or_position() -> None:
     # A track number on some other album proves nothing.
     first.album = reprise.album = "Elsewhere"
     assert chosen(first, reprise, number=9) is None
+
+
+@pytest.mark.parametrize(
+    ("title", "seconds", "suggested"),
+    [("Lot's Daughters", 249.4, True), ("Lot's Daughters", 260, False), ("The Sea", 249, False)],
+)
+def test_a_near_title_on_the_linked_album_is_suggested_not_accepted(
+    title, seconds, suggested
+) -> None:
+    library, spotify = _library("Lot's Daughter", 249), _spotify(title=title, seconds=seconds)
+    result = match_track(library, [spotify], check_artist=False)
+    assert result.track is None
+    assert result.status is (MatchStatus.ambiguous if suggested else MatchStatus.missing)
+    assert result.candidates == ([spotify] if suggested else [])
+    # Search results have not been tied to the album, so a near title there proves too little.
+    assert match_track(library, [spotify]).status is MatchStatus.missing
