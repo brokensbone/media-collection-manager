@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+from ..domain.track_match import SpotifyTrack
+
 
 @dataclass
 class SavedAlbum:
@@ -22,6 +24,20 @@ class Play:
     spotify_track_id: str
     spotify_album_id: str | None
     played_at: datetime
+
+
+@dataclass
+class SpotifyAlbum:
+    artists: list[str]
+    tracks: list[SpotifyTrack]
+
+
+class SpotifyTrackLookup(Protocol):
+    """The reads needed to match library tracks to Spotify."""
+
+    def album_tracks(self, access_token: str, album_id: str) -> SpotifyAlbum: ...
+
+    def search_tracks(self, access_token: str, title: str, artist: str) -> list[SpotifyTrack]: ...
 
 
 class SpotifyApiClient(Protocol):

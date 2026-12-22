@@ -31,6 +31,11 @@ Navidrome train playlists. The weekday MPD load and play jobs skip those program
 include a session start time to opt a programme into scheduled office playback.
 Navidrome selection and sync remain independent of session start times.
 
+`GET /radio/schedules/{date}/spotify/preview` reports which of a programme's tracks can be found
+on Spotify. Each track is `matched`, `ambiguous` or `missing`, with a reason. It looks in the
+album's linked Spotify album first, then searches. It changes nothing in MCM or on Spotify, and
+makes about one Spotify request per album, so a long programme takes a while.
+
 ## Telegram worklist
 
 The optional worklist bot is a worker-only, long-polling integration: it opens no public webhook

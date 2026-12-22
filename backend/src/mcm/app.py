@@ -17,6 +17,7 @@ from .factories import (
     build_library_assist_service,
     build_matcher,
     build_releases_service,
+    build_spotify_match_service,
     build_torrent_submission_service,
     build_transmission_service,
     build_watchdir_detection_service,
@@ -61,6 +62,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.radio_catalogue_service = RadioCatalogueService(session_factory)
     app.state.radio_schedule_service = RadioScheduleService(session_factory)
     app.state.navidrome_sync_service = NavidromeSyncService(session_factory)
+    app.state.spotify_match_service = build_spotify_match_service(settings, session_factory)
     app.state.autofile_service = build_autofile_service(settings, session_factory)
     app.state.crate_service = build_crate_service(settings, session_factory)
     app.state.releases_service = build_releases_service(settings, session_factory)
