@@ -1,5 +1,6 @@
-"""Durable, independently retryable Navidrome destination for playlists."""
+"""Keep a Navidrome playlist in step with an MCM playlist."""
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
@@ -8,7 +9,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .adapters.navidrome import NavidromeClient, NavidromeError, relative_path
 from .models import Playlist, PlaylistNavidromeSync, RadioSchedule
+from .playlist_sync import SyncResult, dirty_playlists, sync_status
 from .radio_schedules import ScheduleError, playlist_paths
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -23,12 +27,12 @@ class NavidromeSyncView:
     track_count: int = 0
 
 
-def _view(row: PlaylistNavidromeSync | None) -> NavidromeSyncView:
+def _view(row: PlaylistNavidromeSync | None, edited_at: datetime) -> NavidromeSyncView:
     if row is None:
         return NavidromeSyncView(unmatched_paths=[])
     return NavidromeSyncView(
         row.enabled,
-        row.status,
+        sync_status(row, edited_at),
         row.remote_playlist_id,
         row.last_synced_at,
         row.last_attempt_at,
@@ -44,12 +48,14 @@ class NavidromeSyncService:
 
     def status(self, day: date) -> NavidromeSyncView | None:
         with self._sf() as session:
-            schedule = session.scalar(
-                select(RadioSchedule).where(RadioSchedule.schedule_date == day)
+            playlist = session.scalar(
+                select(Playlist)
+                .join(RadioSchedule, RadioSchedule.playlist_id == Playlist.id)
+                .where(RadioSchedule.schedule_date == day)
             )
-            if schedule is None:
+            if playlist is None:
                 return None
-            return _view(session.get(PlaylistNavidromeSync, schedule.playlist_id))
+            return _view(session.get(PlaylistNavidromeSync, playlist.id), playlist.edited_at)
 
     def select(self, day: date, enabled: bool) -> NavidromeSyncView | None:
         with self._sf() as session:
@@ -72,69 +78,73 @@ class NavidromeSyncService:
                 row = PlaylistNavidromeSync(playlist_id=playlist.id)
                 session.add(row)
             row.enabled = enabled
-            row.status = "pending" if enabled else "disabled"
+            row.synced_edit = None  # so choosing it again forces a fresh sync
             row.error = None
             row.unmatched_paths = []
             session.commit()
-            return _view(row)
+            return _view(row, playlist.edited_at)
 
-    def sync_pending(self, client: NavidromeClient) -> None:
+    def sync_dirty(self, client: NavidromeClient, only: int | None = None) -> list[SyncResult]:
         with self._sf() as session:
-            ids = list(
-                session.scalars(
-                    select(PlaylistNavidromeSync.playlist_id).where(
-                        PlaylistNavidromeSync.enabled.is_(True),
-                        PlaylistNavidromeSync.status.in_(["pending", "error"]),
-                    )
-                )
-            )
+            ids = dirty_playlists(session, PlaylistNavidromeSync, only)
         if not ids:
-            return
-        # Fetch before acquiring destination locks so a large library scan does not
-        # block playlist edits or destination changes. Share this snapshot across playlists.
+            return []
+        # One read of the whole library serves every playlist.
         index: dict[str, set[str]] | None = None
-        index_error: NavidromeError | None = None
+        index_error = ""
         try:
             index = client.song_index()
         except NavidromeError as exc:
-            index_error = exc
-        for playlist_id in ids:
+            index_error = str(exc)
+        except Exception:
+            log.exception("Could not read Navidrome's songs")
+            index_error = "Unexpected error. Check the MCM log"
+        return [self._sync(client, playlist_id, index, index_error) for playlist_id in ids]
+
+    def _sync(
+        self,
+        client: NavidromeClient,
+        playlist_id: int,
+        index: dict[str, set[str]] | None,
+        index_error: str,
+    ) -> SyncResult:
+        with self._sf() as session:
+            playlist = session.get_one(Playlist, playlist_id)
+            row = session.get_one(PlaylistNavidromeSync, playlist_id)
+            # Read before the tracks: an edit from here on leaves the playlist dirty.
+            name, edit, remote_id = playlist.name, playlist.edited_at, row.remote_playlist_id
+            row.last_attempt_at = datetime.now(UTC)
+            session.commit()
+        unmatched: list[str] = []
+        songs: list[str] = []
+        error = None
+        try:
             with self._sf() as session:
-                row = session.scalar(
-                    select(PlaylistNavidromeSync)
-                    .where(
-                        PlaylistNavidromeSync.playlist_id == playlist_id,
-                        PlaylistNavidromeSync.enabled.is_(True),
-                        PlaylistNavidromeSync.status.in_(["pending", "error"]),
-                    )
-                    .with_for_update(skip_locked=True)
-                )
-                if row is None:
-                    continue
-                playlist = session.get_one(Playlist, playlist_id)
-                row.last_attempt_at = datetime.now(UTC)
-                row.unmatched_paths = []
-                try:
-                    paths = playlist_paths(session, playlist_id)
-                    if index_error is not None:
-                        raise index_error
-                    assert index is not None
-                    unmatched = [
-                        p for p in paths if len(index.get(relative_path(p) or "", set())) != 1
-                    ]
-                    if unmatched:
-                        row.unmatched_paths = list(dict.fromkeys(unmatched))
-                        raise NavidromeError("Missing or ambiguous files; playlist was not changed")
-                    songs = [next(iter(index[relative_path(p) or ""])) for p in paths]
-                    row.remote_playlist_id = client.replace_playlist(
-                        playlist.name, row.remote_playlist_id, songs
-                    )
-                    client.verify_playlist(row.remote_playlist_id, songs)
-                    row.track_count = len(songs)
-                    row.status = "synced"
-                    row.error = None
-                    row.last_synced_at = datetime.now(UTC)
-                except (NavidromeError, ScheduleError) as exc:
-                    row.status = "error"
-                    row.error = str(exc)
-                session.commit()
+                paths = playlist_paths(session, playlist_id)
+            if index is None:
+                raise NavidromeError(index_error)
+            matches = [index.get(relative_path(p) or "", set()) for p in paths]
+            unmatched = [p for p, found in zip(paths, matches, strict=True) if len(found) != 1]
+            if unmatched:
+                raise NavidromeError("Missing or ambiguous files; playlist was not changed")
+            songs = [next(iter(found)) for found in matches]
+            remote_id = client.replace_playlist(name, remote_id, songs)
+            client.verify_playlist(remote_id, songs)
+        except (NavidromeError, ScheduleError) as exc:
+            error = str(exc)
+        except Exception:
+            log.exception("Navidrome sync failed for playlist %s", playlist_id)
+            error = "Unexpected error. Check the MCM log"
+        with self._sf() as session:
+            row = session.get_one(PlaylistNavidromeSync, playlist_id)
+            row.remote_playlist_id = remote_id
+            row.unmatched_paths = list(dict.fromkeys(unmatched))
+            row.error = error
+            if error is None:
+                row.synced_edit = edit
+                row.last_synced_at = datetime.now(UTC)
+                row.track_count = len(songs)
+            session.commit()
+        if error is not None:
+            return SyncResult(playlist_id, name, "navidrome", "error", error=error)
+        return SyncResult(playlist_id, name, "navidrome", "synced", len(songs))

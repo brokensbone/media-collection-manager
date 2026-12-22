@@ -1,9 +1,9 @@
 """Radio schedules expressed only in stable MCM catalogue identifiers."""
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 
-from sqlalchemy import ColumnElement, case, delete, distinct, func, select, update
+from sqlalchemy import case, delete, distinct, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .domain.track_match import LibraryTrack
@@ -12,9 +12,7 @@ from .models import (
     BeetsTrackCache,
     Playlist,
     PlaylistItem,
-    PlaylistNavidromeSync,
     PlaylistSession,
-    PlaylistSpotifySync,
     RadioSchedule,
 )
 
@@ -86,14 +84,6 @@ class ScheduleSummary:
 
 def radio_playlist_name(schedule_date: date) -> str:
     return f"MCM Radio — {schedule_date.isoformat()}"
-
-
-def queue_spotify_sync(session: Session, which: ColumnElement[bool]) -> None:
-    session.execute(
-        update(PlaylistSpotifySync)
-        .where(which, PlaylistSpotifySync.enabled.is_(True))
-        .values(status="pending", error=None, revision=PlaylistSpotifySync.revision + 1)
-    )
 
 
 def playlist_paths(session: Session, playlist_id: int) -> list[str]:
@@ -292,6 +282,7 @@ class RadioScheduleService:
                     delete(PlaylistSession).where(PlaylistSession.playlist_id == playlist.id)
                 )
                 playlist.note = input.note
+                playlist.edited_at = datetime.now(UTC)
 
             for session_position, session_input in enumerate(input.sessions):
                 row = PlaylistSession(
@@ -314,16 +305,6 @@ class RadioScheduleService:
                             item_id=item.item_id,
                         )
                     )
-            # This durable queue survives API/worker restarts. Only opted-in playlists are queued.
-            session.execute(
-                update(PlaylistNavidromeSync)
-                .where(
-                    PlaylistNavidromeSync.playlist_id == playlist.id,
-                    PlaylistNavidromeSync.enabled.is_(True),
-                )
-                .values(status="pending", error=None, unmatched_paths=[])
-            )
-            queue_spotify_sync(session, PlaylistSpotifySync.playlist_id == playlist.id)
             session.commit()
             return self._view(session, schedule)
 

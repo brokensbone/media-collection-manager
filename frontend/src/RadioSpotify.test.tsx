@@ -56,6 +56,19 @@ describe("RadioSpotify", () => {
 		expect(link.getAttribute("href")).toBe("/auth/spotify/login");
 	});
 
+	it("says when the copy is behind or not made yet", async () => {
+		stub({
+			status: "dirty",
+			playlist_url: "https://open.spotify.com/playlist/p1",
+		});
+		render(<RadioSpotify date="2026-12-22" />);
+		expect(await screen.findByText(/Changed since the last sync/)).toBeTruthy();
+		cleanup();
+		stub({ status: "dirty" });
+		render(<RadioSpotify date="2026-12-22" />);
+		expect(await screen.findByText(/Not synced yet/)).toBeTruthy();
+	});
+
 	it("shows nothing when Spotify was not chosen", async () => {
 		const fetchMock = stub({ enabled: false, status: "disabled" });
 		const { container } = render(<RadioSpotify date="2026-12-22" />);

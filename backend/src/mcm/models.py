@@ -293,6 +293,7 @@ class Playlist(Base):
     """An ordered selection, independent of any date. Uses Beets identifiers, never file paths.
 
     `name` is also the remote playlist name, which Navidrome sync uses to recover a lost create.
+    `edited_at` identifies the latest edit. A destination whose `synced_edit` differs is dirty.
     """
 
     __tablename__ = "playlist"
@@ -301,6 +302,8 @@ class Playlist(Base):
     name: Mapped[str]
     note: Mapped[str | None] = mapped_column(default=None)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Unlike updated_at, this also changes when only the tracks do.
+    edited_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -329,8 +332,9 @@ class PlaylistNavidromeSync(Base):
         ForeignKey("playlist.id", ondelete="CASCADE"), primary_key=True
     )
     enabled: Mapped[bool] = mapped_column(default=True)
-    status: Mapped[str] = mapped_column(default="pending")
     remote_playlist_id: Mapped[str | None] = mapped_column(default=None)
+    # The playlist's `edited_at` as of the last good sync; null if there is none to rely on.
+    synced_edit: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     error: Mapped[str | None] = mapped_column(default=None)
@@ -347,10 +351,11 @@ class PlaylistSpotifySync(Base):
         ForeignKey("playlist.id", ondelete="CASCADE"), primary_key=True
     )
     enabled: Mapped[bool] = mapped_column(default=True)
-    status: Mapped[str] = mapped_column(default="pending")
-    # Goes up with every change that needs a sync, so a sync can tell it was overtaken.
-    revision: Mapped[int] = mapped_column(default=0)
+    # When a track correction last affected this copy, so a sync can tell it was overtaken.
+    corrected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     remote_playlist_id: Mapped[str | None] = mapped_column(default=None)
+    # The playlist's `edited_at` as of the last good sync; null if there is none to rely on.
+    synced_edit: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     error: Mapped[str | None] = mapped_column(default=None)

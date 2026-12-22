@@ -1,9 +1,24 @@
 # Deploy
 
+## Syncing playlists to Navidrome and Spotify
+
+Each destination below is chosen per programme and is off by default. Editing a programme, or
+choosing a destination, only marks that copy as dirty. Nothing is sent until a sync runs:
+
+- `POST /radio/playlists/sync` syncs every dirty playlist to its chosen destinations.
+- `POST /radio/schedules/2026-12-22/sync` does the same for one day's playlist.
+- The worker syncs everything dirty daily at 06:00 in `MCM_RADIO_TIMEZONE`, and records each
+  result on the Activity page.
+
+Both requests wait for the sync and return one result per copy: `synced` or `error`, the track
+count, how many tracks were skipped, and any error. An empty list means nothing was dirty. Only
+one sync runs at a time, so a second request waits for the first. A failed copy stays dirty and
+is tried again by the next sync. One destination failing does not affect the other.
+
 ## Optional Navidrome radio destination
 
 Navidrome sync is independent of MPD. No programmes are selected by default. After applying
-the database migrations, configure the **worker** with `MCM_NAVIDROME_URL` (server base URL,
+the database migrations, configure the **API and worker** with `MCM_NAVIDROME_URL` (server base URL,
 including any reverse-proxy prefix, without `/rest`) and `MCM_NAVIDROME_API_KEY`. Servers
 without OpenSubsonic API-key support can use `MCM_NAVIDROME_USERNAME` and
 `MCM_NAVIDROME_PASSWORD` instead (salted token authentication). Keep these in deployment
@@ -18,13 +33,11 @@ Content-Type: application/json
 {"enabled": true}
 ```
 
-The API returns 202 with a durable `pending` state. The worker processes selected programmes
-at startup and every `MCM_NAVIDROME_POLL_SECONDS` (default 60). Programme edits automatically
-queue another sync. Repeating this PUT requests an independent retry, including after manual
-Navidrome edits. Read `GET /radio/schedules/2026-10-19/navidrome` for enabled/status,
+This marks the copy dirty for the next sync. Repeating it forces a fresh sync next time, which
+is useful after manual Navidrome edits. Read `GET /radio/schedules/2026-10-19/navidrome` for enabled/status,
 playlist ID, last attempt/success, last successful track count, error and unmatched relative
-file paths. States are `disabled`, `pending`, `synced`, and `error`; errors retry on the next
-poll. Without worker configuration, requests remain pending.
+file paths. States are `disabled`, `dirty`, `synced`, and `error` (dirty, and the last attempt
+failed).
 
 The destination belongs to the programme's playlist. If several dates share a playlist, they
 share one Navidrome copy and one status.
@@ -43,7 +56,7 @@ Players** after its first connection (displayed as `MCM [MCM]`; HTTP user agent 
 keeps this player setting across HTTP-library updates. Virtual paths are rejected before
 any playlist writes.
 Set `MCM_NAVIDROME_PATH_PREFIX` to the absolute music root Navidrome sees; if omitted, the
-worker uses `MCM_MUSIC_DIR`. This strips the service's mount root before matching.
+sync uses `MCM_MUSIC_DIR`. This strips the service's mount root before matching.
 
 Songs are indexed through paginated OpenSubsonic `search3` and matched by exact relative
 file path, including case and extension. Order and repeated selections are preserved. If
@@ -55,7 +68,7 @@ recording substitutions or silently truncated programmes. Album selections with 
 paths also fail rather than dropping tracks.
 
 Playlists are named `MCM Radio — YYYY-MM-DD`. Reserve these names for MCM in the configured
-account: after a lost create response the worker recovers a unique playlist with this name;
+account: after a lost create response the sync recovers a unique playlist with this name;
 multiple matches require manual cleanup. Later writes use the saved remote ID and verify the
 returned song order by reading the playlist back. A deleted remote playlist is reported as
 an error rather than silently creating a replacement. Credentials and song lists use form
@@ -65,10 +78,10 @@ API reference: [OpenSubsonic playlists](https://opensubsonic.netlify.app/docs/en
 [catalogue pagination](https://opensubsonic.netlify.app/docs/endpoints/search3/),
 [API-key authentication](https://opensubsonic.netlify.app/docs/extensions/apikeyauth/).
 
-## Optional private Spotify playlists
+## Optional Spotify playlists
 
-Any radio programme's playlist can also be kept as a private Spotify playlist. None are selected
-by default. The Spotify login needs the `playlist-modify-private` scope: a login saved before
+Any radio programme's playlist can also be kept as a Spotify playlist. MCM asks for a private
+playlist, but Spotify has been seen making it public anyway, so treat it as public. The Spotify login needs the `playlist-modify-private` scope: a login saved before
 this was added must be renewed once at `/auth/spotify/login`. If the deployment sets
 `MCM_SPOTIFY_SCOPES`, add the scope there too.
 
@@ -79,14 +92,14 @@ Content-Type: application/json
 {"enabled": true}
 ```
 
-The worker matches the tracks, creates the playlist on first use and then replaces its contents
-after every edit in MCM. Changes made in Spotify are overwritten. Tracks that are not clearly on
+A sync matches the tracks, creates the playlist on first use and replaces its contents after
+that. Changes made in Spotify are overwritten. Tracks that are not clearly on
 Spotify are left out. `GET` on the same path returns the status, playlist link and the `skipped`
-tracks with reasons and near misses. Repeating the `PUT` retries straight away; failures otherwise
-retry after 15 minutes. If nothing matches, the existing playlist is left alone.
+tracks with reasons and near misses. Repeating the `PUT` marks the copy dirty again. If nothing matches, the existing playlist is left alone.
 `{"enabled": false}` stops syncing and leaves the Spotify playlist in place.
 
-To correct a track, use its `item_id`. Corrections survive library refreshes:
+To correct a track, use its `item_id`. Corrections survive library refreshes and mark
+the Spotify copies of playlists using that track as dirty:
 
 ```http
 PUT /radio/spotify/corrections/9376

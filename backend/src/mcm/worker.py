@@ -19,8 +19,7 @@ from .jobs import (
     radio_tick,
     reconcile_once,
     run_imports_once,
-    sync_navidrome_once,
-    sync_spotify_playlists_once,
+    sync_playlists_once,
     watch_artists_once,
 )
 
@@ -49,9 +48,14 @@ def build_scheduler(settings: Settings) -> BackgroundScheduler:
         every(poll_watchdir_once, settings.watchdir_poll_seconds, "watchdir")
     every(run_imports_once, settings.import_process_seconds, "imports")
     every(alerts_once, settings.alerts_poll_seconds, "alerts")
-    if settings.navidrome_url:
-        every(sync_navidrome_once, settings.navidrome_poll_seconds, "navidrome")
-    every(sync_spotify_playlists_once, settings.spotify_sync_poll_seconds, "spotify_playlists")
+    # Not run at startup, unlike the pollers. An hour's grace covers a restart at 06:00.
+    scheduler.add_job(
+        sync_playlists_once,
+        CronTrigger(hour=6, timezone=settings.radio_timezone),
+        args=[settings],
+        misfire_grace_time=3600,
+        id="playlist_sync",
+    )
     if settings.telegram_bot_token and settings.telegram_worklist_chat_ids:
         every(
             poll_telegram_worklist_once,

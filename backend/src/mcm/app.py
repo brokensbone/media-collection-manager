@@ -16,6 +16,7 @@ from .factories import (
     build_decide_service,
     build_library_assist_service,
     build_matcher,
+    build_playlist_sync_service,
     build_releases_service,
     build_spotify_match_service,
     build_torrent_submission_service,
@@ -38,6 +39,7 @@ from .routers import gaps as gaps_router
 from .routers import imports as imports_router
 from .routers import library as library_router
 from .routers import metrics as metrics_router
+from .routers import playlist_sync as playlist_sync_router
 from .routers import radio as radio_router
 from .routers import radio_schedules as radio_schedules_router
 from .routers import ranking as ranking_router
@@ -65,6 +67,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.radio_schedule_service = RadioScheduleService(session_factory)
     app.state.navidrome_sync_service = NavidromeSyncService(session_factory)
     app.state.spotify_destination_service = SpotifyDestinationService(session_factory)
+    app.state.playlist_sync_service = build_playlist_sync_service(settings, session_factory)
     app.state.spotify_match_service = build_spotify_match_service(settings, session_factory)
     app.state.autofile_service = build_autofile_service(settings, session_factory)
     app.state.crate_service = build_crate_service(settings, session_factory)
@@ -92,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(gaps_router.router)
     app.include_router(radio_router.router)
     app.include_router(ranking_router.router)
+    app.include_router(playlist_sync_router.router)
     app.include_router(radio_schedules_router.router)
     app.include_router(spotify_corrections_router.router)
     app.include_router(crates_router.router)

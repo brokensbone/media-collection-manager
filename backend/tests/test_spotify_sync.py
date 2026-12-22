@@ -1,11 +1,10 @@
 import json
-from datetime import UTC, date, datetime, timedelta
+from datetime import date
 
 import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from mcm.adapters.album_repo import AlbumRepo
@@ -14,7 +13,6 @@ from mcm.adapters.beets_cache import BeetsCatalogCache
 from mcm.adapters.spotify_api import HttpxSpotifyApiClient
 from mcm.app import create_app
 from mcm.config import Settings
-from mcm.models import PlaylistSpotifySync
 from mcm.radio_schedules import (
     RadioScheduleService,
     ScheduleInput,
@@ -92,9 +90,7 @@ class World:
         matcher = SpotifyMatchService(
             session_factory=sf, repo=AlbumRepo(sf), api=api, tokens=self.auth
         )
-        self.worker = SpotifySyncService(
-            session_factory=sf, matcher=matcher, api=api, auth=self.auth
-        )
+        self.sync = SpotifySyncService(session_factory=sf, matcher=matcher, api=api, auth=self.auth)
         app = create_app(Settings())
         app.state.spotify_match_service = matcher
         app.state.spotify_destination_service._sf = sf
@@ -133,12 +129,6 @@ class World:
     def status(self) -> dict:
         return self.api.get(ROOT).json()
 
-    def age_last_attempt(self) -> None:
-        with self.sf() as session:
-            row = session.scalars(select(PlaylistSpotifySync)).one()
-            row.last_attempt_at = datetime.now(UTC) - timedelta(minutes=16)
-            session.commit()
-
 
 @pytest.fixture
 def world(clean_album_tables: sessionmaker[Session]):
@@ -149,11 +139,11 @@ def world(clean_album_tables: sessionmaker[Session]):
 
 
 def test_sync_creates_one_private_playlist_and_follows_edits(world: World) -> None:
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
     assert world.status()["enabled"] is False and world.spotify.creates == []
     world.enable()
-    assert world.status()["status"] == "pending"
-    world.worker.sync_pending()
+    assert world.status()["status"] == "dirty"
+    world.sync.sync_dirty()
     assert world.spotify.playlist == ["one", "two", "one"]  # order and deliberate repeat kept
     assert world.spotify.creates[0]["public"] is False
     assert world.spotify.creates[0]["name"] == "MCM Radio — 2026-12-22"
@@ -163,20 +153,20 @@ def test_sync_creates_one_private_playlist_and_follows_edits(world: World) -> No
     assert [(t["title"], t["status"]) for t in status["skipped"]] == [("Three", "missing")]
 
     writes = world.spotify.writes
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
     assert world.spotify.writes == writes  # nothing to do
 
     world.programme("12", "11")
-    assert world.status()["status"] == "pending"
-    world.worker.sync_pending()
+    assert world.status()["status"] == "dirty"
+    world.sync.sync_dirty()
     assert world.spotify.playlist == ["two", "one"] and len(world.spotify.creates) == 1
 
     world.api.put(ROOT, json={"enabled": False})
     world.programme("11")
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
     assert world.spotify.playlist == ["two", "one"]
     world.enable()
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
     assert world.spotify.playlist == ["one"] and len(world.spotify.creates) == 1
 
 
@@ -186,14 +176,11 @@ def test_long_playlists_are_written_in_hundreds_and_recover_from_a_partial_write
     world.programme(*["11", "12"] * 125)
     world.enable()
     world.spotify.fail_write = 2
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
     status = world.status()
     assert status["status"] == "error" and "500" in status["error"]
     assert status["playlist_url"]  # remembered, so the retry does not create another
-    world.worker.sync_pending()
-    assert world.spotify.writes == 2  # waits before retrying
-    world.age_last_attempt()
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
     assert world.spotify.playlist == ["one", "two"] * 125
     assert world.status()["status"] == "synced" and len(world.spotify.creates) == 1
 
@@ -206,24 +193,38 @@ def test_an_edit_during_a_sync_is_not_lost(world: World) -> None:
         world.programme("12")
 
     world.spotify.during_search = edit
-    world.worker.sync_pending()
-    assert world.status()["status"] == "pending"
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
+    assert world.status()["status"] == "dirty"
+    world.sync.sync_dirty()
     assert world.spotify.playlist == ["two"] and len(world.spotify.creates) == 1
+
+
+def test_a_correction_during_a_sync_is_not_lost(world: World) -> None:
+    world.enable()
+
+    def correct() -> None:
+        world.spotify.during_search = lambda: None
+        assert world.api.put(CORRECTION + "11", json={"skip": True}).status_code == 204
+
+    world.spotify.during_search = correct
+    world.sync.sync_dirty()
+    assert world.status()["status"] == "dirty"
+    world.sync.sync_dirty()
+    assert world.spotify.playlist == ["two"] and world.status()["status"] == "synced"
 
 
 def test_nothing_is_written_without_matches_or_permission(world: World) -> None:
     world.enable()
     world.auth.scopes = "user-library-read"
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
     assert "Reconnect Spotify" in world.status()["error"]
     world.auth.scopes = Auth.scopes
-    world.enable()  # asking again retries at once
-    world.worker.sync_pending()
+    world.enable()
+    world.sync.sync_dirty()
     assert world.spotify.playlist == ["one", "two", "one"]
     world.spotify.catalogue = {}
     world.enable()
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
     assert "No tracks were found" in world.status()["error"]
     assert world.spotify.playlist == ["one", "two", "one"]
     assert RadioScheduleService(world.sf).playable_paths(DAY)  # MCM's own copy is untouched
@@ -231,24 +232,24 @@ def test_nothing_is_written_without_matches_or_permission(world: World) -> None:
 
 def test_corrections_resync_and_survive_a_library_refresh(world: World) -> None:
     world.enable()
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
     link = f"https://open.spotify.com/intl-de/track/{FIXED}?si=x"
     assert world.api.put(CORRECTION + "13", json={"track": link}).status_code == 204
-    assert world.status()["status"] == "pending"
+    assert world.status()["status"] == "dirty"
     world.refresh_library()
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
     assert world.spotify.playlist == ["one", "two", FIXED, "one"]
     assert world.status()["skipped"] == []
 
     assert world.api.put(CORRECTION + "11", json={"skip": True}).status_code == 204
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
     assert world.spotify.playlist == ["two", FIXED]
     assert {t["status"] for t in world.status()["skipped"]} == {"skipped"}
     assert world.api.get(ROOT + "/preview").json()["skipped"] == 2
 
     assert world.api.delete(CORRECTION + "11").status_code == 204
     world.refresh_library(third="A different song")  # Beets reused the id
-    world.worker.sync_pending()
+    world.sync.sync_dirty()
     assert world.spotify.playlist == ["one", "two", "one"]
 
 

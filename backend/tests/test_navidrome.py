@@ -148,28 +148,28 @@ def test_opt_in_edit_retry_disable_and_reenable(clean_album_tables: sessionmaker
     app.state.navidrome_sync_service = service
     api = TestClient(app)
     assert api.get(ROOT).json()["enabled"] is False
-    service.sync_pending(client)
+    service.sync_dirty(client)
     assert server.calls == []
     assert api.put(ROOT, json={"enabled": True}).status_code == 202
-    service.sync_pending(client)
+    service.sync_dirty(client)
     assert server.playlist == ["a", "b", "a"]
     assert server.public
     status = api.get(ROOT).json()
     assert status["status"] == "synced" and status["playlist_id"] == "p1"
     assert status["track_count"] == 3 and status["last_synced_at"]
     count = len(server.calls)
-    service.sync_pending(client)
+    service.sync_dirty(client)
     assert len(server.calls) == count
     programme(sf, reverse=True)
-    assert api.get(ROOT).json()["status"] == "pending"
-    service.sync_pending(client)
+    assert api.get(ROOT).json()["status"] == "dirty"
+    service.sync_dirty(client)
     assert server.playlist == ["b", "a"]
     assert api.put(ROOT, json={"enabled": False}).json()["status"] == "disabled"
     programme(sf)
-    service.sync_pending(client)
+    service.sync_dirty(client)
     assert server.playlist == ["b", "a"]
     api.put(ROOT, json={"enabled": True})
-    service.sync_pending(client)
+    service.sync_dirty(client)
     assert server.playlist == ["a", "b", "a"]
     assert api.get("/radio/schedules/2026-01-01/navidrome").status_code == 404
     assert api.put("/radio/schedules/2026-01-01/navidrome", json={}).status_code == 404
@@ -185,14 +185,14 @@ def test_unmatched_files_leave_existing_playlist_intact(
     service.select(DAY, True)
     server = Server()
     client = server.client()
-    service.sync_pending(client)
+    service.sync_dirty(client)
     server.calls.clear()
     if ambiguous:
         server.songs.append({"id": "another-edition", "path": "/music/A/two.flac"})
     else:
         server.songs.pop()
     programme(sf, reverse=True)
-    service.sync_pending(client)
+    service.sync_dirty(client)
     status = service.status(DAY)
     assert status and status.status == "error"
     assert status.unmatched_paths == ["A/two.flac"]
@@ -202,7 +202,7 @@ def test_unmatched_files_leave_existing_playlist_intact(
         {"id": "a", "path": "/music/A/one.flac"},
         {"id": "b", "path": "/music/A/two.flac"},
     ]
-    service.sync_pending(client)  # error rows retry automatically after the next scan
+    service.sync_dirty(client)  # still dirty, so the next run retries it
     assert service.status(DAY).status == "synced"  # type: ignore[union-attr]
 
 
@@ -214,15 +214,15 @@ def test_outage_and_lost_create_response_recover(clean_album_tables: sessionmake
     server = Server()
     client = server.client()
     server.fail = True
-    service.sync_pending(client)
+    service.sync_dirty(client)
     status = service.status(DAY)
     assert status and status.status == "error" and "secret" not in (status.error or "")
     server.fail = False
     server.lose_create_response = True
-    service.sync_pending(client)
+    service.sync_dirty(client)
     assert server.exists
     assert service.status(DAY).playlist_id is None  # type: ignore[union-attr]
-    service.sync_pending(client)
+    service.sync_dirty(client)
     assert service.status(DAY).status == "synced"  # type: ignore[union-attr]
     creates = [params for endpoint, params in server.calls if endpoint == "createPlaylist"]
     assert "name" in creates[0] and creates[1]["playlistId"] == ["p1"]
@@ -234,7 +234,7 @@ def test_readback_mismatch_is_not_success(clean_album_tables: sessionmaker[Sessi
     service.select(DAY, True)
     server = Server()
     server.corrupt_readback = True
-    service.sync_pending(server.client())
+    service.sync_dirty(server.client())
     status = service.status(DAY)
     assert status and status.status == "error" and status.playlist_id == "p1"
     assert status.last_synced_at is None
@@ -279,11 +279,13 @@ def test_path_roots_and_scheduler_independence() -> None:
     assert relative_path("A/../one.flac") is None
     assert relative_path("/A/one.flac") is None
     assert relative_path("A/One.flac") != relative_path("A/one.flac")
-    scheduler = build_scheduler(Settings(navidrome_url="https://nd.example"))
-    ids = {job.id for job in scheduler.get_jobs()}
-    assert "navidrome" in ids and "radio_load" not in ids
-    ids = {job.id for job in build_scheduler(Settings(mpd_host="mpd")).get_jobs()}
-    assert "radio_load" in ids and "navidrome" not in ids
+    for settings in (Settings(navidrome_url="https://nd.example"), Settings(mpd_host="mpd")):
+        jobs = {job.id: job for job in build_scheduler(settings).get_jobs()}
+        assert ("radio_load" in jobs) == bool(settings.mpd_host)
+        assert not {"navidrome", "spotify_playlists"} & set(jobs)
+        assert "hour='6'" in str(jobs["playlist_sync"].trigger)
+        # Restarting the worker must not start a sync. A pending job only has this if told to.
+        assert not hasattr(jobs["playlist_sync"], "next_run_time")
 
 
 def test_username_password_authentication_and_prefix() -> None:
@@ -318,20 +320,26 @@ def test_virtual_paths_are_rejected_before_playlist_writes() -> None:
     assert [endpoint for endpoint, _ in server.calls] == ["search3"]
 
 
-def test_two_workers_cannot_claim_the_same_programme(
+def test_an_edit_during_a_sync_leaves_the_playlist_dirty(
     clean_album_tables: sessionmaker[Session],
 ) -> None:
-    from mcm.models import PlaylistNavidromeSync
-
     programme(clean_album_tables)
     service = NavidromeSyncService(clean_album_tables)
     service.select(DAY, True)
     server = Server()
-    with clean_album_tables() as session:
-        session.scalar(select(PlaylistNavidromeSync).with_for_update())
-        service.sync_pending(server.client())
-        assert all(endpoint == "search3" for endpoint, _ in server.calls)
-    service.sync_pending(server.client())
+    client = server.client()
+    replace = client.replace_playlist
+
+    def edit_then_replace(name: str, playlist_id: str | None, songs: list[str]) -> str:
+        programme(clean_album_tables, reverse=True)  # not blocked by the sync
+        return replace(name, playlist_id, songs)
+
+    client.replace_playlist = edit_then_replace  # type: ignore[method-assign]
+    service.sync_dirty(client)
+    assert server.playlist == ["a", "b", "a"]
+    assert service.status(DAY).status == "dirty"  # type: ignore[union-attr]
+    service.sync_dirty(server.client())
+    assert server.playlist == ["b", "a"]
     assert service.status(DAY).status == "synced"  # type: ignore[union-attr]
 
 
@@ -350,10 +358,10 @@ def test_days_sharing_a_playlist_share_edits_and_one_remote_copy(
     service = NavidromeSyncService(sf)
     service.select(other, True)
     server = Server()
-    service.sync_pending(server.client())
+    service.sync_dirty(server.client())
     programme(sf, reverse=True)  # edits DAY
-    assert service.status(other).status == "pending"  # type: ignore[union-attr]
-    service.sync_pending(server.client())
+    assert service.status(other).status == "dirty"  # type: ignore[union-attr]
+    service.sync_dirty(server.client())
     assert server.playlist == ["b", "a"]
     assert service.status(DAY) == service.status(other)
 

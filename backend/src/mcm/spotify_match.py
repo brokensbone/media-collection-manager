@@ -2,10 +2,10 @@
 
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime
 
 import httpx
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from .adapters.album_repo import AlbumRepo
@@ -29,7 +29,7 @@ from .models import (
 )
 from .ports.spotify import AccessTokenProvider
 from .ports.spotify_api import SpotifyAlbum, SpotifyTrackLookup
-from .radio_schedules import PlaylistTrack, playlist_tracks, queue_spotify_sync
+from .radio_schedules import PlaylistTrack, playlist_tracks
 
 _TRACK_REFERENCE = re.compile(
     r"(?:spotify:track:|https://open\.spotify\.com/(?:intl-\w+/)?track/)?([A-Za-z0-9]{22})(?:\?.*)?"
@@ -193,7 +193,7 @@ class SpotifyMatchService:
                     item_id=item_id, title=local.title, spotify_track_id=track_id
                 )
             )
-            self._queue_playlists_with(session, item_id)
+            self._mark_playlists_dirty(session, item_id)
             session.commit()
         return True
 
@@ -203,29 +203,32 @@ class SpotifyMatchService:
             if correction is None:
                 return False
             session.delete(correction)
-            self._queue_playlists_with(session, item_id)
+            self._mark_playlists_dirty(session, item_id)
             session.commit()
         return True
 
     @staticmethod
-    def _queue_playlists_with(session: Session, item_id: str) -> None:
+    def _mark_playlists_dirty(session: Session, item_id: str) -> None:
         album = (
             select(BeetsTrackCache.beets_id)
             .where(BeetsTrackCache.item_id == item_id)
             .scalar_subquery()
         )
-        queue_spotify_sync(
-            session,
-            PlaylistSpotifySync.playlist_id.in_(
-                select(PlaylistSession.playlist_id)
-                .join(PlaylistItem, PlaylistItem.session_id == PlaylistSession.id)
-                .where(
-                    or_(
-                        PlaylistItem.item_id == item_id,
-                        (PlaylistItem.kind == "album") & (PlaylistItem.beets_id == album),
+        session.execute(
+            update(PlaylistSpotifySync)
+            .where(
+                PlaylistSpotifySync.playlist_id.in_(
+                    select(PlaylistSession.playlist_id)
+                    .join(PlaylistItem, PlaylistItem.session_id == PlaylistSession.id)
+                    .where(
+                        or_(
+                            PlaylistItem.item_id == item_id,
+                            (PlaylistItem.kind == "album") & (PlaylistItem.beets_id == album),
+                        )
                     )
                 )
-            ),
+            )
+            .values(synced_edit=None, corrected_at=datetime.now(UTC))
         )
 
     def _corrected(
