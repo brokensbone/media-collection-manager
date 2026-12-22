@@ -66,6 +66,11 @@ class AuthService:
         )
         return tokens.access_token
 
+    def has_scope(self, scope: str) -> bool:
+        """Whether the saved login asked for `scope`. Older logins lack newer ones until the
+        user reconnects."""
+        return scope in (self._store.load().scopes or "").split()
+
     def status(self) -> AuthStatus:
         stored = self._store.load()
         return compute_status(

@@ -7,6 +7,7 @@ import {
 	useState,
 } from "react";
 import { fetchJson } from "./api";
+import { RadioSpotify } from "./RadioSpotify";
 import {
 	EmptyState,
 	ErrorState,
@@ -244,6 +245,7 @@ function ScheduleDay({ schedule }: { schedule: Schedule }) {
 					: "On demand only. This programme will not start on MPD automatically."}
 			</p>
 			{schedule.note ? <p className="radio-note">{schedule.note}</p> : null}
+			<RadioSpotify date={schedule.schedule_date} />
 			<div className="radio-timeline">
 				{schedule.sessions.map((session) => (
 					<section className="radio-session" key={session.position}>

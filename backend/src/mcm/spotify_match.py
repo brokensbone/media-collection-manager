@@ -1,10 +1,11 @@
-"""Preview which tracks in a playlist can be found on Spotify. Reads only."""
+"""Find a playlist's tracks on Spotify, using saved corrections first. Never writes there."""
 
+import re
 from dataclasses import dataclass, field
 from datetime import date
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from .adapters.album_repo import AlbumRepo
@@ -18,10 +19,25 @@ from .domain.track_match import (
     plain_title,
     same_artist,
 )
-from .models import RadioSchedule
+from .models import (
+    BeetsTrackCache,
+    PlaylistItem,
+    PlaylistSession,
+    PlaylistSpotifySync,
+    RadioSchedule,
+    SpotifyTrackCorrection,
+)
 from .ports.spotify import AccessTokenProvider
 from .ports.spotify_api import SpotifyAlbum, SpotifyTrackLookup
-from .radio_schedules import PlaylistTrack, playlist_tracks
+from .radio_schedules import PlaylistTrack, playlist_tracks, queue_spotify_sync
+
+_TRACK_REFERENCE = re.compile(
+    r"(?:spotify:track:|https://open\.spotify\.com/(?:intl-\w+/)?track/)?([A-Za-z0-9]{22})(?:\?.*)?"
+)
+
+
+class CorrectionError(Exception):
+    pass
 
 
 @dataclass
@@ -44,7 +60,7 @@ class TrackPreview:
     duration_seconds: float | None
     status: MatchStatus
     reason: str | None = None
-    found_in: str | None = None  # linked_album or search
+    found_in: str | None = None  # linked_album, search or correction
     spotify: SpotifyTrackView | None = None
     candidates: list[SpotifyTrackView] = field(default_factory=list)
 
@@ -55,6 +71,7 @@ class PlaylistPreview:
     matched: int
     ambiguous: int
     missing: int
+    skipped: int
     tracks: list[TrackPreview]
 
 
@@ -88,9 +105,19 @@ class SpotifyMatchService:
             playlist_id = session.scalar(
                 select(RadioSchedule.playlist_id).where(RadioSchedule.schedule_date == day)
             )
-            if playlist_id is None:
-                return None
+        return None if playlist_id is None else self.preview_playlist(playlist_id)
+
+    def preview_playlist(self, playlist_id: int) -> PlaylistPreview:
+        with self._sf() as session:
             tracks = playlist_tracks(session, playlist_id)
+            corrections = {
+                c.item_id: c
+                for c in session.scalars(
+                    select(SpotifyTrackCorrection).where(
+                        SpotifyTrackCorrection.item_id.in_([t.item_id for t in tracks if t.item_id])
+                    )
+                )
+            }
         # The database session is closed before the slow Spotify calls.
         links = self._album_links(tracks)
         token = self._tokens.valid_access_token()
@@ -113,8 +140,11 @@ class SpotifyMatchService:
                 )
                 continue
             if row.item_id not in results:
-                results[row.item_id] = self._match(
-                    token, row.track, links.get(row.beets_id or ""), albums
+                correction = corrections.get(row.item_id)
+                results[row.item_id] = (
+                    self._corrected(token, correction)
+                    if correction and correction.title == row.track.title
+                    else self._match(token, row.track, links.get(row.beets_id or ""), albums)
                 )
             result, found_in = results[row.item_id]
             previews.append(
@@ -138,8 +168,77 @@ class SpotifyMatchService:
             count(MatchStatus.matched),
             count(MatchStatus.ambiguous),
             count(MatchStatus.missing),
+            count(MatchStatus.skipped),
             previews,
         )
+
+    def correct(self, item_id: str, reference: str | None) -> bool:
+        """Remember a Spotify track for a library track, or None to always skip it.
+        Returns False if the library has no such track."""
+        with self._sf() as session:
+            local = session.get(BeetsTrackCache, item_id)
+            if local is None:
+                return False
+        track_id = None
+        if reference is not None:
+            parsed = _TRACK_REFERENCE.fullmatch(reference.strip())
+            if parsed is None:
+                raise CorrectionError("Not a Spotify track link or ID")
+            track_id = parsed[1]
+            if self._api.track(self._tokens.valid_access_token(), track_id) is None:
+                raise CorrectionError("Spotify has no such track")
+        with self._sf() as session:
+            session.merge(
+                SpotifyTrackCorrection(
+                    item_id=item_id, title=local.title, spotify_track_id=track_id
+                )
+            )
+            self._queue_playlists_with(session, item_id)
+            session.commit()
+        return True
+
+    def remove_correction(self, item_id: str) -> bool:
+        with self._sf() as session:
+            correction = session.get(SpotifyTrackCorrection, item_id)
+            if correction is None:
+                return False
+            session.delete(correction)
+            self._queue_playlists_with(session, item_id)
+            session.commit()
+        return True
+
+    @staticmethod
+    def _queue_playlists_with(session: Session, item_id: str) -> None:
+        album = (
+            select(BeetsTrackCache.beets_id)
+            .where(BeetsTrackCache.item_id == item_id)
+            .scalar_subquery()
+        )
+        queue_spotify_sync(
+            session,
+            PlaylistSpotifySync.playlist_id.in_(
+                select(PlaylistSession.playlist_id)
+                .join(PlaylistItem, PlaylistItem.session_id == PlaylistSession.id)
+                .where(
+                    or_(
+                        PlaylistItem.item_id == item_id,
+                        (PlaylistItem.kind == "album") & (PlaylistItem.beets_id == album),
+                    )
+                )
+            ),
+        )
+
+    def _corrected(
+        self, token: str, correction: SpotifyTrackCorrection
+    ) -> tuple[MatchResult, str | None]:
+        if correction.spotify_track_id is None:
+            return MatchResult(MatchStatus.skipped, "You chose to skip this track"), "correction"
+        track = self._api.track(token, correction.spotify_track_id)
+        if track is None:
+            return MatchResult(
+                MatchStatus.missing, "The corrected track is no longer on Spotify"
+            ), "correction"
+        return MatchResult(MatchStatus.matched, track=track), "correction"
 
     def _album_links(self, tracks: list[PlaylistTrack]) -> dict[str, str]:
         """Beets album id to linked Spotify album id, joined the way the Owned view does."""

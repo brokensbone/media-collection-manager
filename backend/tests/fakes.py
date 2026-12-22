@@ -203,12 +203,18 @@ class FakeTokenStore:
         authorized_at: datetime,
         scopes: str,
     ) -> None:
-        self._auth = StoredAuth(access_token, refresh_token, access_expires_at, authorized_at)
+        self._auth = StoredAuth(
+            access_token, refresh_token, access_expires_at, authorized_at, scopes
+        )
         self.scopes = scopes
 
     def save_refreshed(self, *, access_token: str, access_expires_at: datetime) -> None:
         self._auth = StoredAuth(
-            access_token, self._auth.refresh_token, access_expires_at, self._auth.authorized_at
+            access_token,
+            self._auth.refresh_token,
+            access_expires_at,
+            self._auth.authorized_at,
+            self._auth.scopes,
         )
 
     def clear(self) -> None:

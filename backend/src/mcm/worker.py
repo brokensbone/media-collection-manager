@@ -20,6 +20,7 @@ from .jobs import (
     reconcile_once,
     run_imports_once,
     sync_navidrome_once,
+    sync_spotify_playlists_once,
     watch_artists_once,
 )
 
@@ -50,6 +51,7 @@ def build_scheduler(settings: Settings) -> BackgroundScheduler:
     every(alerts_once, settings.alerts_poll_seconds, "alerts")
     if settings.navidrome_url:
         every(sync_navidrome_once, settings.navidrome_poll_seconds, "navidrome")
+    every(sync_spotify_playlists_once, settings.spotify_sync_poll_seconds, "spotify_playlists")
     if settings.telegram_bot_token and settings.telegram_worklist_chat_ids:
         every(
             poll_telegram_worklist_once,

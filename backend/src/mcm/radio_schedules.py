@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import date
 
-from sqlalchemy import case, delete, distinct, func, select, update
+from sqlalchemy import ColumnElement, case, delete, distinct, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from .domain.track_match import LibraryTrack
@@ -14,6 +14,7 @@ from .models import (
     PlaylistItem,
     PlaylistNavidromeSync,
     PlaylistSession,
+    PlaylistSpotifySync,
     RadioSchedule,
 )
 
@@ -85,6 +86,14 @@ class ScheduleSummary:
 
 def radio_playlist_name(schedule_date: date) -> str:
     return f"MCM Radio — {schedule_date.isoformat()}"
+
+
+def queue_spotify_sync(session: Session, which: ColumnElement[bool]) -> None:
+    session.execute(
+        update(PlaylistSpotifySync)
+        .where(which, PlaylistSpotifySync.enabled.is_(True))
+        .values(status="pending", error=None, revision=PlaylistSpotifySync.revision + 1)
+    )
 
 
 def playlist_paths(session: Session, playlist_id: int) -> list[str]:
@@ -314,6 +323,7 @@ class RadioScheduleService:
                 )
                 .values(status="pending", error=None, unmatched_paths=[])
             )
+            queue_spotify_sync(session, PlaylistSpotifySync.playlist_id == playlist.id)
             session.commit()
             return self._view(session, schedule)
 
