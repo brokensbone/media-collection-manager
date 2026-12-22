@@ -1,9 +1,11 @@
 from datetime import date
 
+import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from ..navidrome_sync import NavidromeSyncService, NavidromeSyncView
+from ..ports.spotify import ReauthRequired
 from ..radio_schedules import (
     RadioScheduleService,
     ScheduleError,
@@ -13,6 +15,7 @@ from ..radio_schedules import (
     ScheduleSummary,
     ScheduleView,
 )
+from ..spotify_match import PlaylistPreview, SpotifyMatchService
 
 router = APIRouter(prefix="/radio/schedules", tags=["radio"])
 
@@ -36,6 +39,21 @@ def select_navidrome(
 ) -> NavidromeSyncView:
     service: NavidromeSyncService = request.app.state.navidrome_sync_service
     result = service.select(schedule_date, body.enabled)
+    if result is None:
+        raise HTTPException(status_code=404, detail="No schedule for this date")
+    return result
+
+
+@router.get("/{schedule_date}/spotify/preview")
+def preview_spotify(schedule_date: date, request: Request) -> PlaylistPreview:
+    """Which tracks would be found on Spotify. Changes nothing there or here."""
+    service: SpotifyMatchService = request.app.state.spotify_match_service
+    try:
+        result = service.preview(schedule_date)
+    except ReauthRequired as exc:
+        raise HTTPException(status_code=401, detail="Reconnect Spotify first.") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Spotify lookup failed. Try again.") from exc
     if result is None:
         raise HTTPException(status_code=404, detail="No schedule for this date")
     return result

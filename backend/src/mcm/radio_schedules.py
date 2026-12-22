@@ -6,6 +6,7 @@ from datetime import date
 from sqlalchemy import case, delete, distinct, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
+from .domain.track_match import LibraryTrack
 from .models import (
     BeetsAlbumCache,
     BeetsTrackCache,
@@ -127,6 +128,72 @@ def playlist_paths(session: Session, playlist_id: int) -> list[str]:
     if not paths:
         raise ScheduleError("schedule has no playable tracks")
     return paths
+
+
+@dataclass
+class PlaylistTrack:
+    """One track of an expanded playlist. `track` is None if it has left the library."""
+
+    beets_id: str | None
+    item_id: str | None
+    release_group_id: str | None = None
+    artist: str | None = None
+    album: str | None = None
+    track: LibraryTrack | None = None
+
+
+def playlist_tracks(session: Session, playlist_id: int) -> list[PlaylistTrack]:
+    """Expand a playlist into its tracks, in order. Unlike `playlist_paths`, which must not
+    play a partial programme, this keeps a placeholder for anything no longer in the library."""
+    selections = session.scalars(
+        select(PlaylistItem)
+        .join(PlaylistSession, PlaylistSession.id == PlaylistItem.session_id)
+        .where(PlaylistSession.playlist_id == playlist_id)
+        .order_by(PlaylistSession.position, PlaylistItem.position)
+    ).all()
+    expanded: list[PlaylistTrack] = []
+    for selection in selections:
+        if selection.kind == "track":
+            found = session.get(BeetsTrackCache, selection.item_id)
+            rows = [found] if found else []
+        else:
+            rows = list(
+                session.scalars(
+                    select(BeetsTrackCache)
+                    .where(BeetsTrackCache.beets_id == selection.beets_id)
+                    .order_by(BeetsTrackCache.disc.nulls_last(), BeetsTrackCache.track.nulls_last())
+                )
+            )
+        if not rows:
+            lost = session.get(BeetsAlbumCache, selection.beets_id) if selection.beets_id else None
+            expanded.append(
+                PlaylistTrack(
+                    selection.beets_id,
+                    selection.item_id,
+                    artist=lost.artist if lost else None,
+                    album=lost.title if lost else None,
+                )
+            )
+        for row in rows:
+            album = session.get_one(BeetsAlbumCache, row.beets_id)
+            expanded.append(
+                PlaylistTrack(
+                    row.beets_id,
+                    row.item_id,
+                    album.mb_releasegroup_id,
+                    album.artist,
+                    album.title,
+                    LibraryTrack(
+                        album.artist,
+                        album.title,
+                        row.title,
+                        row.duration_seconds,
+                        row.disc,
+                        row.track,
+                    ),
+                )
+            )
+    return expanded
 
 
 class RadioScheduleService:

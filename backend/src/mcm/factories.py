@@ -46,6 +46,7 @@ from .reconcile import OwnershipReconciler
 from .releases import ReleasesService
 from .resolution import ResolutionService
 from .reverse_match import ReverseMatcher
+from .spotify_match import SpotifyMatchService
 from .telegram_worklist import (
     TelegramClient,
     TelegramWorklistPoller,
@@ -140,6 +141,19 @@ def build_play_history_service(
             settings.spotify_api_url, settings.art_target_px, settings.spotify_market
         ),
         repo=AlbumRepo(session_factory),
+        tokens=build_auth_service(settings, session_factory),
+    )
+
+
+def build_spotify_match_service(
+    settings: Settings, session_factory: sessionmaker[Session]
+) -> SpotifyMatchService:
+    return SpotifyMatchService(
+        session_factory=session_factory,
+        repo=AlbumRepo(session_factory),
+        api=HttpxSpotifyApiClient(
+            settings.spotify_api_url, settings.art_target_px, settings.spotify_market
+        ),
         tokens=build_auth_service(settings, session_factory),
     )
 

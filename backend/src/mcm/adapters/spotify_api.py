@@ -7,7 +7,8 @@ from typing import Any
 
 import httpx
 
-from ..ports.spotify_api import Play, SavedAlbum
+from ..domain.track_match import SpotifyTrack
+from ..ports.spotify_api import Play, SavedAlbum, SpotifyAlbum
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +53,32 @@ class HttpxSpotifyApiClient:
                 if isrc:
                     isrcs.append(isrc)
         return isrcs
+
+    def album_tracks(self, access_token: str, album_id: str) -> SpotifyAlbum:
+        """An album's artists and every track, marked with whether it plays in our market."""
+        headers = {"Authorization": f"Bearer {access_token}"}
+        album = self._get_json(f"{self._api_url}/albums/{album_id}?market={self._market}", headers)
+        page = album.get("tracks", {})
+        items = list(page.get("items", []))
+        while url := page.get("next"):
+            page = self._get_json(url, headers)
+            items.extend(page.get("items", []))
+        return SpotifyAlbum(
+            artists=[a["name"] for a in album.get("artists", [])],
+            tracks=[_track(t, album["name"]) for t in items if t and t.get("id")],
+        )
+
+    def search_tracks(self, access_token: str, title: str, artist: str) -> list[SpotifyTrack]:
+        headers = {"Authorization": f"Bearer {access_token}"}
+        # Quotes delimit the filters, so they cannot appear inside them.
+        track_filter, artist_filter = (v.replace('"', " ") for v in (title, artist))
+        q = urllib.parse.quote(f'track:"{track_filter}" artist:"{artist_filter}"')
+        # 10 is the largest page Spotify's search allows.
+        data = self._get_json(
+            f"{self._api_url}/search?type=track&limit=10&market={self._market}&q={q}", headers
+        )
+        items = data.get("tracks", {}).get("items", [])
+        return [_track(t, t.get("album", {}).get("name", "")) for t in items if t and t.get("id")]
 
     def followed_artist_ids(self, access_token: str) -> list[str]:
         headers = {"Authorization": f"Bearer {access_token}"}
@@ -172,6 +199,20 @@ class HttpxSpotifyApiClient:
             return images[0]["url"] if images else None
         best = min(sized, key=lambda i: abs(int(i["width"]) - self._art_target_px))
         return str(best["url"])
+
+
+def _track(track: dict[str, Any], album: str) -> SpotifyTrack:
+    return SpotifyTrack(
+        id=track["id"],
+        title=track["name"],
+        artists=[a["name"] for a in track.get("artists", [])],
+        album=album,
+        duration_seconds=track["duration_ms"] / 1000,
+        disc=track.get("disc_number"),
+        number=track.get("track_number"),
+        playable=track.get("is_playable", True),
+        isrc=(track.get("external_ids") or {}).get("isrc"),
+    )
 
 
 def _release_year(value: str | None) -> int | None:
