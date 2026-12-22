@@ -6,10 +6,14 @@ Strict on purpose: a track that is not clearly the same is reported, never subst
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from difflib import SequenceMatcher
 from enum import StrEnum
 
 # Rips and Spotify masters of one recording differ by a second or two of silence.
 DURATION_TOLERANCE_SECONDS = 5
+# How close a differently spelled title must be to suggest it, on an album already known to match.
+SUGGESTION_TOLERANCE_SECONDS = 2
+SUGGESTION_TITLE_RATIO = 0.8
 
 _VARIOUS = frozenset({"various", "various artists"})
 _JOINERS = frozenset({"the", "and", "x"})
@@ -20,6 +24,8 @@ _REMASTER = re.compile(
     r"|\s[-–] (?:\d{4} )?remaster(?:ed)?(?: \d{4})?$)",
     re.I,
 )
+# A label some shops add to the ordinary version.
+_ORIGINAL_MIX = re.compile(r"\s*[(\[]original mix[)\]]$|\s[-–] original mix$", re.I)
 
 
 @dataclass
@@ -68,8 +74,10 @@ def _fold(text: str) -> str:
 
 
 def plain_title(title: str) -> str:
-    """The title without a featured-artist credit or remaster label."""
-    return _REMASTER.sub("", _FEATURING.sub("", title)).strip() or title
+    """The title without a featured-artist credit, or a remaster or "original mix" label."""
+    for label in (_FEATURING, _REMASTER, _ORIGINAL_MIX):
+        title = label.sub("", title).strip() or title
+    return title
 
 
 def same_title(a: str, b: str) -> bool:
@@ -103,6 +111,21 @@ def _pick(track: LibraryTrack, found: list[SpotifyTrack]) -> SpotifyTrack | None
     return None
 
 
+def _similar(track: LibraryTrack, candidates: list[SpotifyTrack]) -> list[SpotifyTrack]:
+    """Likely spelling differences, to suggest and never to accept."""
+    if track.duration_seconds is None:
+        return []
+    title = _fold(plain_title(track.title))
+    return [
+        c
+        for c in candidates
+        if c.playable
+        and abs(c.duration_seconds - track.duration_seconds) <= SUGGESTION_TOLERANCE_SECONDS
+        and SequenceMatcher(None, title, _fold(plain_title(c.title))).ratio()
+        >= SUGGESTION_TITLE_RATIO
+    ]
+
+
 def match_track(
     track: LibraryTrack, candidates: list[SpotifyTrack], *, check_artist: bool = True
 ) -> MatchResult:
@@ -113,6 +136,12 @@ def match_track(
         if same_title(track.title, c.title)
         and (not check_artist or same_artist(track.artist, c.artists))
     ]
+    if not named and not check_artist and (similar := _similar(track, candidates)):
+        return MatchResult(
+            MatchStatus.ambiguous,
+            "The linked album has a similar title of the same length",
+            candidates=similar,
+        )
     if not named:
         return MatchResult(MatchStatus.missing, "No Spotify track has this artist and title")
     playable = [c for c in named if c.playable]
