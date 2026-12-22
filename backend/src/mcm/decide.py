@@ -40,6 +40,9 @@ class DecideService:
         self._listened_tracks = listened_tracks
         self._listened_days = listened_days
 
+    def queue_count(self) -> int:
+        return self._repo.count_saved_pending(self._clock.now())
+
     def queue(self) -> list[DecideItem]:
         now = self._clock.now()
         stats = self._repo.play_stats_by_album()

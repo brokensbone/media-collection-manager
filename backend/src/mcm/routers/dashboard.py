@@ -17,8 +17,8 @@ def dashboard(request: Request) -> dict[str, int | None]:
         owned = None  # A tracked subset cannot stand in for a library count.
     return {
         "releases": counts.get("suggested", 0),
-        "decide": len(state.decide_service.queue()),
-        "acquire": len(state.acquire_service.queue()),
+        "decide": state.decide_service.queue_count(),
+        "acquire": counts.get("wanted", 0),
         "import": state.album_repo.count_pending_imports(),  # awaiting an Import/Discard decision
         "tasks": state.album_repo.count_task_imports(),  # queued / importing / failed
         "owned": owned,
