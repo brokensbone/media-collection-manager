@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.sql.elements import ColumnElement
 
 from ..domain.verdict import PlayStat
 from ..models import (
@@ -24,6 +25,13 @@ from ..models import (
     SeenRelease,
 )
 from ..ports.spotify_api import Play
+
+
+def _saved_pending(now: datetime) -> ColumnElement[bool]:
+    return and_(
+        Album.state == AlbumState.saved,
+        or_(Album.snoozed_until.is_(None), Album.snoozed_until <= now),
+    )
 
 
 @dataclass
@@ -416,13 +424,17 @@ class AlbumRepo:
                     Album.album_type,
                     Album.release_year,
                 )
-                .where(
-                    Album.state == AlbumState.saved,
-                    (Album.snoozed_until.is_(None)) | (Album.snoozed_until <= now),
-                )
+                .where(_saved_pending(now))
                 .order_by(Album.saved_at)
             )
             return [SavedCandidate(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows]
+
+    def count_saved_pending(self, now: datetime) -> int:
+        with self._sf() as session:
+            return int(
+                session.scalar(select(func.count()).select_from(Album).where(_saved_pending(now)))
+                or 0
+            )
 
     def play_stats_by_album(self) -> dict[str, PlayStat]:
         """Per-Spotify-album play stats from the accumulated play history (§4a)."""
