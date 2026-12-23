@@ -1,3 +1,4 @@
+import httpx
 from sqlalchemy.orm import Session, sessionmaker
 
 from .acquire import AcquireService
@@ -12,6 +13,7 @@ from .adapters.box_repo import BoxRepo
 from .adapters.clock import SystemClock
 from .adapters.event_log import WorkerEventLog
 from .adapters.mb_resolver import HttpxMusicBrainzResolver
+from .adapters.navidrome import NavidromeClient
 from .adapters.notifier import WebhookNotifier
 from .adapters.rsync import RsyncTransfer
 from .adapters.spotify_api import HttpxSpotifyApiClient
@@ -41,7 +43,9 @@ from .imports import (
 from .ingest import IngestService
 from .library_assist import LibraryAssistService
 from .models import ImportSource
+from .navidrome_sync import NavidromeSyncService
 from .play_history import PlayHistoryService
+from .playlist_sync import PlaylistSyncService, SyncResult
 from .reconcile import OwnershipReconciler
 from .releases import ReleasesService
 from .resolution import ResolutionService
@@ -170,6 +174,19 @@ def build_spotify_sync_service(
         ),
         auth=build_auth_service(settings, session_factory),
     )
+
+
+def build_playlist_sync_service(
+    settings: Settings, session_factory: sessionmaker[Session]
+) -> PlaylistSyncService:
+    navidrome = NavidromeSyncService(session_factory)
+
+    def sync_navidrome(only: int | None) -> list[SyncResult]:
+        with httpx.Client(timeout=30) as client:
+            return navidrome.sync_dirty(NavidromeClient(settings, client), only)
+
+    spotify = build_spotify_sync_service(settings, session_factory)
+    return PlaylistSyncService(session_factory, [sync_navidrome, spotify.sync_dirty])
 
 
 def build_artist_watch_service(

@@ -1,16 +1,17 @@
-"""Keep a private Spotify playlist in step with an MCM playlist."""
+"""Keep a Spotify playlist in step with an MCM playlist."""
 
 import logging
 from dataclasses import asdict, dataclass, field
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import Any, Protocol
 
 import httpx
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from .domain.track_match import MatchStatus
 from .models import Playlist, PlaylistSpotifySync, RadioSchedule
+from .playlist_sync import SyncResult, dirty_playlists, sync_status
 from .ports.spotify import ReauthRequired
 from .ports.spotify_api import SpotifyPlaylistWriter
 from .spotify_match import SpotifyMatchService
@@ -19,8 +20,6 @@ log = logging.getLogger(__name__)
 
 PLAYLIST_SCOPE = "playlist-modify-private"
 DESCRIPTION = "Kept in sync by MCM. Changes made here are replaced."
-# Matching costs about one request per album, so failures wait rather than retry every poll.
-RETRY_AFTER = timedelta(minutes=15)
 
 
 class SpotifySyncError(Exception):
@@ -45,12 +44,12 @@ class SpotifySyncView:
     skipped: list[dict[str, Any]] = field(default_factory=list)
 
 
-def _view(row: PlaylistSpotifySync | None) -> SpotifySyncView:
+def _view(row: PlaylistSpotifySync | None, edited_at: datetime) -> SpotifySyncView:
     if row is None:
         return SpotifySyncView()
     return SpotifySyncView(
         row.enabled,
-        row.status,
+        sync_status(row, edited_at),
         f"https://open.spotify.com/playlist/{row.remote_playlist_id}"
         if row.remote_playlist_id
         else None,
@@ -63,19 +62,21 @@ def _view(row: PlaylistSpotifySync | None) -> SpotifySyncView:
 
 
 class SpotifyDestinationService:
-    """The API's side: choose whether a playlist syncs, and read how that went."""
+    """Choose whether a playlist syncs, and read how that went."""
 
     def __init__(self, session_factory: sessionmaker[Session]) -> None:
         self._sf = session_factory
 
     def status(self, day: date) -> SpotifySyncView | None:
         with self._sf() as session:
-            playlist_id = session.scalar(
-                select(RadioSchedule.playlist_id).where(RadioSchedule.schedule_date == day)
+            playlist = session.scalar(
+                select(Playlist)
+                .join(RadioSchedule, RadioSchedule.playlist_id == Playlist.id)
+                .where(RadioSchedule.schedule_date == day)
             )
-            if playlist_id is None:
+            if playlist is None:
                 return None
-            return _view(session.get(PlaylistSpotifySync, playlist_id))
+            return _view(session.get(PlaylistSpotifySync, playlist.id), playlist.edited_at)
 
     def select(self, day: date, enabled: bool) -> SpotifySyncView | None:
         with self._sf() as session:
@@ -90,19 +91,18 @@ class SpotifyDestinationService:
                 return None
             row = session.get(PlaylistSpotifySync, playlist.id, with_for_update=True)
             if row is None:
-                row = PlaylistSpotifySync(playlist_id=playlist.id, revision=0)
+                row = PlaylistSpotifySync(playlist_id=playlist.id)
                 session.add(row)
             row.enabled = enabled
-            row.status = "pending" if enabled else "disabled"
-            row.revision += 1
+            row.synced_edit = None  # so choosing it again forces a fresh sync
             row.error = None
             session.commit()
-            return _view(row)
+            return _view(row, playlist.edited_at)
 
 
 class SpotifySyncService:
-    """The worker's side. No database lock is held during the slow Spotify calls: `revision`
-    changes with every edit, so a sync overtaken by one leaves the playlist pending."""
+    """Publishes dirty playlists. Edits and corrections are not blocked during the slow Spotify
+    calls. One that arrives part-way leaves the playlist dirty for the next run."""
 
     def __init__(
         self,
@@ -117,59 +117,55 @@ class SpotifySyncService:
         self._api = api
         self._auth = auth
 
-    def sync_pending(self) -> None:
+    def sync_dirty(self, only: int | None = None) -> list[SyncResult]:
         with self._sf() as session:
-            due = session.scalars(
-                select(PlaylistSpotifySync.playlist_id)
-                .where(
-                    PlaylistSpotifySync.enabled.is_(True),
-                    or_(
-                        PlaylistSpotifySync.status == "pending",
-                        and_(
-                            PlaylistSpotifySync.status == "error",
-                            PlaylistSpotifySync.last_attempt_at < datetime.now(UTC) - RETRY_AFTER,
-                        ),
-                    ),
-                )
-                .order_by(PlaylistSpotifySync.playlist_id)
-            ).all()
-        for playlist_id in due:
-            self._sync(playlist_id)
+            ids = dirty_playlists(session, PlaylistSpotifySync, only)
+        return [self._sync(playlist_id) for playlist_id in ids]
 
-    def _sync(self, playlist_id: int) -> None:
+    def _sync(self, playlist_id: int) -> SyncResult:
         with self._sf() as session:
-            row = session.get(PlaylistSpotifySync, playlist_id)
-            if row is None or not row.enabled:
-                return
-            revision, remote_id = row.revision, row.remote_playlist_id
-            name = session.get_one(Playlist, playlist_id).name
+            playlist = session.get_one(Playlist, playlist_id)
+            row = session.get_one(PlaylistSpotifySync, playlist_id)
+            # Read before the tracks and corrections, to notice either changing from here on.
+            name, edit, corrected_at = playlist.name, playlist.edited_at, row.corrected_at
+            remote_id = row.remote_playlist_id
             row.last_attempt_at = datetime.now(UTC)
             session.commit()
+        found: list[str] = []
+        skipped: list[dict[str, Any]] = []
+        error = None
         try:
-            result = self._publish(playlist_id, name, remote_id)
+            found, skipped = self._publish(playlist_id, name, remote_id)
         except ReauthRequired:
-            result = {"status": "error", "error": "Reconnect Spotify"}
+            error = "Reconnect Spotify"
         except SpotifySyncError as exc:
-            result = {"status": "error", "error": str(exc)}
+            error = str(exc)
         except httpx.HTTPStatusError as exc:
             log.warning("Spotify sync failed for playlist %s", playlist_id, exc_info=True)
-            code = exc.response.status_code
-            result = {"status": "error", "error": f"Spotify rejected the request ({code})"}
+            error = f"Spotify rejected the request ({exc.response.status_code})"
         except httpx.HTTPError:
             log.warning("Spotify sync failed for playlist %s", playlist_id, exc_info=True)
-            result = {"status": "error", "error": "Could not reach Spotify"}
+            error = "Could not reach Spotify"
+        except Exception:
+            log.exception("Spotify sync failed for playlist %s", playlist_id)
+            error = "Unexpected error. Check the MCM log"
         with self._sf() as session:
-            session.execute(
-                update(PlaylistSpotifySync)
-                .where(
-                    PlaylistSpotifySync.playlist_id == playlist_id,
-                    PlaylistSpotifySync.revision == revision,
-                )
-                .values(**result)
-            )
+            # Locked so a correction cannot land between the comparison and the commit.
+            row = session.get_one(PlaylistSpotifySync, playlist_id, with_for_update=True)
+            row.error = error
+            if error is None:
+                row.synced_edit = edit if row.corrected_at == corrected_at else None
+                row.last_synced_at = datetime.now(UTC)
+                row.track_count = len(found)
+                row.skipped = skipped
             session.commit()
+        if error is not None:
+            return SyncResult(playlist_id, name, "spotify", "error", error=error)
+        return SyncResult(playlist_id, name, "spotify", "synced", len(found), len(skipped))
 
-    def _publish(self, playlist_id: int, name: str, remote_id: str | None) -> dict[str, Any]:
+    def _publish(
+        self, playlist_id: int, name: str, remote_id: str | None
+    ) -> tuple[list[str], list[dict[str, Any]]]:
         token = self._auth.valid_access_token()
         if not self._auth.has_scope(PLAYLIST_SCOPE):
             raise SpotifySyncError("Reconnect Spotify to let MCM edit private playlists")
@@ -189,10 +185,4 @@ class SpotifySyncService:
                 )
                 session.commit()
         self._api.replace_playlist_tracks(token, remote_id, found)
-        return {
-            "status": "synced",
-            "error": None,
-            "last_synced_at": datetime.now(UTC),
-            "track_count": len(found),
-            "skipped": skipped,
-        }
+        return found, skipped

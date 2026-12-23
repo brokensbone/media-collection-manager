@@ -933,7 +933,7 @@ class Seeder:
             ("watchdir", 5, 0, None),
             ("imports", 0.5, 12, 0.2),
             ("alerts", 60, 0, None),
-            ("navidrome", 1, 4, 22.0),
+            ("playlist_sync", 1440, 0, None),
         ]:
             runs = int(60 * 24 * 21 / every_min)
             last = self.ago(minutes=self.rnd.uniform(0, min(every_min, 50)))
@@ -1149,8 +1149,8 @@ def radio(service: RadioScheduleService, seeder: Seeder, session: Session) -> No
         service.replace(day, ScheduleInput(note=rnd.choice(notes), sessions=sessions))
 
     now = seeder.now
-    statuses = {0: "synced", -1: "synced", -2: "error", 1: "pending", -3: "disabled"}
-    from mcm.models import RadioSchedule
+    statuses = {0: "synced", -1: "synced", -2: "error", 1: "dirty", -3: "disabled"}
+    from mcm.models import Playlist, RadioSchedule
 
     for offset, status in statuses.items():
         sched = session.scalar(
@@ -1164,7 +1164,9 @@ def radio(service: RadioScheduleService, seeder: Seeder, session: Session) -> No
             PlaylistNavidromeSync(
                 playlist_id=sched.playlist_id,
                 enabled=status != "disabled",
-                status=status,
+                synced_edit=session.get_one(Playlist, sched.playlist_id).edited_at
+                if status == "synced"
+                else None,
                 remote_playlist_id=f"pl-{sched.schedule_date:%Y%m%d}"
                 if status == "synced"
                 else None,

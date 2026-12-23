@@ -98,7 +98,7 @@ def test_playlist_split_keeps_radio_days_and_reverses(monkeypatch: pytest.Monkey
                 conn.execute(text(statement))
             before = conn.execute(text(old_rows)).fetchall()
 
-        command.upgrade(config, "head")
+        command.upgrade(config, "ca04_playlists")
         with engine.begin() as conn:
             assert conn.execute(text(new_rows)).fetchall() == before
             names = conn.execute(text("SELECT name FROM playlist ORDER BY id")).scalars().all()
@@ -136,5 +136,55 @@ def test_playlist_split_keeps_radio_days_and_reverses(monkeypatch: pytest.Monkey
         command.downgrade(config, "ca03_collection_gaps")
         with engine.connect() as conn:
             assert conn.execute(text(old_rows)).fetchall() == after
+        command.upgrade(config, "head")
+        engine.dispose()
+
+
+def test_dirty_flag_migration_keeps_copies_and_marks_unfinished_syncs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config = Config("alembic.ini")
+    old = "SELECT playlist_id, enabled, status, remote_playlist_id FROM {} ORDER BY playlist_id"
+    dirty = (
+        "SELECT d.playlist_id, d.remote_playlist_id, d.synced_edit IS DISTINCT FROM p.edited_at "
+        "FROM {} d JOIN playlist p ON p.id = d.playlist_id ORDER BY 1"
+    )
+    tables = ("playlist_navidrome_sync", "playlist_spotify_sync")
+    with PostgresContainer("postgres:16", driver="psycopg") as pg:
+        url = pg.get_connection_url()
+        monkeypatch.setenv("MCM_DATABASE_URL", url)
+        command.upgrade(config, "ca05_spotify_playlist_sync")
+        engine = create_engine(url)
+        rows = "(1, {} 'synced', 'r1'), (2, {} 'pending', 'r2'), (3, {} 'error', NULL)"
+        with engine.begin() as conn:
+            for statement in (
+                "INSERT INTO playlist (name) VALUES ('a'), ('b'), ('c')",
+                "INSERT INTO playlist_navidrome_sync (playlist_id, enabled, unmatched_paths, "
+                "track_count, status, remote_playlist_id) VALUES "
+                + rows.replace("{}", "true, '[]', 0,"),
+                "INSERT INTO playlist_spotify_sync (playlist_id, enabled, skipped, track_count, "
+                "revision, status, remote_playlist_id) VALUES "
+                + rows.replace("{}", "true, '[]', 0, 4,"),
+                "INSERT INTO job_run (job, runs, errors) VALUES "
+                "('navidrome', 1, 0), ('spotify_playlists', 1, 0), ('ingest', 1, 0)",
+            ):
+                conn.execute(text(statement))
+        command.upgrade(config, "ca06_dirty_playlists")
+        with engine.connect() as conn:
+            for table in tables:
+                assert [tuple(r) for r in conn.execute(text(dirty.format(table)))] == [
+                    (1, "r1", False),
+                    (2, "r2", True),
+                    (3, None, True),
+                ]
+            assert conn.scalars(text("SELECT job FROM job_run")).all() == ["ingest"]
+        command.downgrade(config, "ca05_spotify_playlist_sync")
+        with engine.connect() as conn:
+            for table in tables:
+                assert [tuple(r) for r in conn.execute(text(old.format(table)))] == [
+                    (1, True, "synced", "r1"),
+                    (2, True, "pending", "r2"),
+                    (3, True, "pending", None),
+                ]
         command.upgrade(config, "head")
         engine.dispose()

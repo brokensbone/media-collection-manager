@@ -10,7 +10,7 @@ type SkippedTrack = {
 
 type SpotifySync = {
 	enabled: boolean;
-	status: "disabled" | "pending" | "synced" | "error";
+	status: "disabled" | "dirty" | "synced" | "error";
 	playlist_url: string | null;
 	error: string | null;
 	track_count: number;
@@ -46,7 +46,9 @@ export function RadioSpotify({ date }: { date: string }) {
 				? `${sync.track_count} tracks synced`
 				: sync.status === "error"
 					? `Not synced. ${sync.error}.`
-					: "Waiting to sync"}
+					: sync.playlist_url
+						? "Changed since the last sync"
+						: "Not synced yet"}
 			{reconnect ? (
 				<>
 					{" "}
