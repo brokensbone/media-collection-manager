@@ -56,6 +56,8 @@ from mcm.radio_schedules import (
 
 # Every table the app owns, children first. alembic_version is deliberately absent.
 _TABLES = (
+    "album_list_item",
+    "album_list",
     "playlist_navidrome_sync",
     "playlist_spotify_sync",
     "spotify_track_correction",

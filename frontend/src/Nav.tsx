@@ -10,6 +10,7 @@ export type NavKey =
 	| "gaps"
 	| "radio"
 	| "ranking"
+	| "lists"
 	| "transmission"
 	| "activity"
 	| "guide";
@@ -34,6 +35,7 @@ const TOOLS: Item[] = [
 	{ key: "crates", label: "Crates" },
 	{ key: "radio", label: "Radio" },
 	{ key: "ranking", label: "Best of year" },
+	{ key: "lists", label: "Album lists" },
 	{ key: "transmission", label: "Transmission" },
 	{ key: "activity", label: "Activity" },
 	{ key: "guide", label: "Guide" },

@@ -10,6 +10,7 @@ const API_PREFIXES = [
 	"/auth",
 	"/art",
 	"/albums",
+	"/album-lists",
 	"/library",
 	"/radio",
 	"/transmission",

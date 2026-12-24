@@ -2,6 +2,7 @@ import "./styles.css";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Acquire } from "./Acquire";
 import { Activity } from "./Activity";
+import { AlbumLists } from "./AlbumLists";
 import { CollectionGaps } from "./CollectionGaps";
 import { CollectionHealth } from "./CollectionHealth";
 import { Crates } from "./Crates";
@@ -41,6 +42,7 @@ const VIEWS = new Set<string>([
 	"crates",
 	"radio",
 	"ranking",
+	"lists",
 	"transmission",
 	"activity",
 	"guide",
@@ -127,6 +129,7 @@ export default function App() {
 			/>
 		),
 		ranking: () => <Ranking />,
+		lists: () => <AlbumLists onChange={bump} query={query} />,
 		transmission: () => <Transmission />,
 		activity: () => <Activity />,
 		guide: () => <Guide />,

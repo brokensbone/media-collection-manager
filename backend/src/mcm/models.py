@@ -88,6 +88,38 @@ class Album(Base):
     )
 
 
+class AlbumList(Base):
+    """Someone's published list of albums, such as a year-end list."""
+
+    __tablename__ = "album_list"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str]
+    source_url: Mapped[str | None] = mapped_column(default=None)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class AlbumListItem(Base):
+    """One entry on one list. The same album on two lists is two entries, recognised as one when
+    read. Verdicts live on `album`, never here."""
+
+    __tablename__ = "album_list_item"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    list_id: Mapped[int] = mapped_column(
+        ForeignKey("album_list.id", ondelete="CASCADE"), index=True
+    )
+    position: Mapped[int]
+    artist: Mapped[str]
+    title: Mapped[str]
+    # The matched Spotify album's details, kept to fill an `album` row if there is a verdict.
+    spotify: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True), default=None)
+    mb_releasegroup_id: Mapped[str | None] = mapped_column(default=None)
+    # The closest Spotify artist and title when nothing matched exactly.
+    suggestion: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True), default=None)
+    matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
 class PlayHistory(Base):
     """A local scrobble log accumulated by polling recently-played (SPEC §4a)."""
 

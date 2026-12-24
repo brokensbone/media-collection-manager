@@ -38,6 +38,22 @@ class HttpxSpotifyApiClient:
         items = data.get("albums", {}).get("items", [])
         return self._to_saved(items[0], added_at=None) if items else None
 
+    def search_albums(self, access_token: str, query: str) -> list[SavedAlbum]:
+        """The first page of album hits, without barcodes. Callers check which one is right."""
+        headers = {"Authorization": f"Bearer {access_token}"}
+        params = urllib.parse.urlencode(
+            {"type": "album", "limit": 10, "market": self._market, "q": query}
+        )
+        data = self._get_json(f"{self._api_url}/search?{params}", headers)
+        items = data.get("albums", {}).get("items", [])
+        return [self._to_saved(item, added_at=None) for item in items if item]
+
+    def album(self, access_token: str, album_id: str) -> SavedAlbum:
+        headers = {"Authorization": f"Bearer {access_token}"}
+        return self._to_saved(
+            self._get_json(f"{self._api_url}/albums/{album_id}", headers), added_at=None
+        )
+
     def album_isrcs(self, access_token: str, album_id: str) -> list[str]:
         """Fetch an album's track ISRCs (Tier-2 resolution input, §5). ISRCs live on the
         full track objects, not the album's simplified tracks — so a second /tracks call."""
