@@ -10,6 +10,7 @@ from .config import Settings
 from .db import make_engine, make_session_factory
 from .factories import (
     build_acquire_service,
+    build_album_list_service,
     build_auth_service,
     build_autofile_service,
     build_crate_service,
@@ -29,6 +30,7 @@ from .navidrome_sync import NavidromeSyncService
 from .radio_catalogue import RadioCatalogueService
 from .radio_schedules import RadioScheduleService
 from .routers import acquire as acquire_router
+from .routers import album_lists as album_lists_router
 from .routers import art as art_router
 from .routers import auth as auth_router
 from .routers import crates as crates_router
@@ -62,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.album_repo = AlbumRepo(session_factory)
     app.state.decide_service = build_decide_service(settings, session_factory)
     app.state.acquire_service = build_acquire_service(settings, session_factory)
+    app.state.album_list_service = build_album_list_service(settings, session_factory)
     app.state.library_assist_service = build_library_assist_service(settings, session_factory)
     app.state.radio_catalogue_service = RadioCatalogueService(session_factory)
     app.state.radio_schedule_service = RadioScheduleService(session_factory)
@@ -92,6 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth_router.router)
     app.include_router(art_router.router)
     app.include_router(library_router.router)
+    app.include_router(album_lists_router.router)
     app.include_router(gaps_router.router)
     app.include_router(radio_router.router)
     app.include_router(ranking_router.router)

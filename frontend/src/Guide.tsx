@@ -98,6 +98,16 @@ export function Guide() {
 				know you want it.
 			</p>
 
+			<h2>Album lists</h2>
+			<p>
+				Paste someone's list, such as a year-end top 50, and mcm finds each
+				album on Spotify and MusicBrainz and shows what you already own. An
+				album on several lists appears once, with one status. Mark the rest{" "}
+				<strong>Not interested</strong> or add them to <strong>Acquire</strong>.
+				Nothing is saved to your Spotify library, and albums you haven't decided
+				on stay out of your other worklists.
+			</p>
+
 			<h2>Import</h2>
 			<p>
 				Where finished downloads wait to be brought into your library. Completed

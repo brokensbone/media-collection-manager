@@ -10,6 +10,8 @@ from mcm.db import make_session_factory
 from mcm.models import (
     Album,
     AlbumArt,
+    AlbumList,
+    AlbumListItem,
     AutofileRun,
     Base,
     BeetsAlbumCache,
@@ -53,6 +55,8 @@ def clean_album_tables(pg_session_factory: sessionmaker[Session]) -> sessionmake
     """A session factory with the album tables emptied first (shared container is reused)."""
     with pg_session_factory() as session:
         session.execute(delete(AutofileRun))
+        session.execute(delete(AlbumListItem))
+        session.execute(delete(AlbumList))
         session.execute(delete(TelegramWorklistOffer))
         session.execute(delete(TelegramWorklistState))
         session.execute(delete(PlaylistNavidromeSync))

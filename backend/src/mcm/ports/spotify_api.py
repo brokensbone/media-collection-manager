@@ -42,6 +42,14 @@ class SpotifyTrackLookup(Protocol):
     def track(self, access_token: str, track_id: str) -> SpotifyTrack | None: ...
 
 
+class SpotifyAlbumLookup(Protocol):
+    """The reads needed to find a named album on Spotify."""
+
+    def search_albums(self, access_token: str, query: str) -> list[SavedAlbum]: ...
+
+    def album(self, access_token: str, album_id: str) -> SavedAlbum: ...
+
+
 class SpotifyPlaylistWriter(Protocol):
     def create_private_playlist(self, access_token: str, name: str, description: str) -> str: ...
 

@@ -23,6 +23,7 @@ from .adapters.token_store import TokenStore
 from .adapters.transmission import HttpxTransmissionClient
 from .adapters.typesafe_judge import TypeSafeAlbumJudge
 from .adapters.typesafe_release_group_judge import TypeSafeReleaseGroupJudge
+from .album_lists import AlbumListService
 from .alerts import AlertsService
 from .artist_watch import ArtistWatchService
 from .auth_service import AuthService
@@ -103,6 +104,31 @@ def build_release_group_judge(settings: Settings) -> TypeSafeReleaseGroupJudge |
     )
 
 
+def build_musicbrainz_resolver(settings: Settings) -> HttpxMusicBrainzResolver:
+    return HttpxMusicBrainzResolver(
+        base_url=settings.musicbrainz_url,
+        user_agent=settings.musicbrainz_user_agent,
+        min_interval=settings.musicbrainz_min_interval,
+        text_min_score=settings.musicbrainz_text_min_score,
+        judge=build_release_group_judge(settings),
+        min_probability=settings.resolution_min_probability,
+    )
+
+
+def build_album_list_service(
+    settings: Settings, session_factory: sessionmaker[Session]
+) -> AlbumListService:
+    return AlbumListService(
+        session_factory=session_factory,
+        api=HttpxSpotifyApiClient(
+            settings.spotify_api_url, settings.art_target_px, settings.spotify_market
+        ),
+        tokens=build_auth_service(settings, session_factory),
+        resolver=build_musicbrainz_resolver(settings),
+        events=WorkerEventLog(session_factory),
+    )
+
+
 def build_resolution_service(
     settings: Settings, session_factory: sessionmaker[Session]
 ) -> ResolutionService:
@@ -110,14 +136,7 @@ def build_resolution_service(
         api=HttpxSpotifyApiClient(
             settings.spotify_api_url, settings.art_target_px, settings.spotify_market
         ),
-        resolver=HttpxMusicBrainzResolver(
-            base_url=settings.musicbrainz_url,
-            user_agent=settings.musicbrainz_user_agent,
-            min_interval=settings.musicbrainz_min_interval,
-            text_min_score=settings.musicbrainz_text_min_score,
-            judge=build_release_group_judge(settings),
-            min_probability=settings.resolution_min_probability,
-        ),
+        resolver=build_musicbrainz_resolver(settings),
         repo=AlbumRepo(session_factory),
         tokens=build_auth_service(settings, session_factory),
         max_per_run=settings.resolution_max_per_run,
