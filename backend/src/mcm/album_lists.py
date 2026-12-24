@@ -22,7 +22,7 @@ from .models import Album, AlbumList, AlbumListItem, AlbumState, BeetsAlbumCache
 from .ports.events import EventSink
 from .ports.musicbrainz import MusicBrainzResolver
 from .ports.spotify import AccessTokenProvider, ReauthRequired
-from .ports.spotify_api import SpotifyAlbumLookup
+from .ports.spotify_api import SavedAlbum, SpotifyAlbumLookup
 
 log = logging.getLogger(__name__)
 
@@ -92,6 +92,7 @@ class _Group:
     keys: set[str]
     album: Album | None = None
     in_library: bool = False
+    library_release_group: str | None = None
 
     @property
     def owned(self) -> bool:
@@ -103,7 +104,16 @@ class _Group:
 
     @property
     def release_group(self) -> str | None:
-        return next((i.mb_releasegroup_id for i in self.items if i.mb_releasegroup_id), None)
+        """From this album's list entries, or else what MCM already knows it to be."""
+        known = [i.mb_releasegroup_id for i in self.items]
+        known += [self.album.mb_releasegroup_id if self.album else None, self.library_release_group]
+        return next((r for r in known if r), None)
+
+    @property
+    def spotify_id(self) -> str | None:
+        if self.spotify:
+            return str(self.spotify["spotify_id"])
+        return self.album.spotify_id if self.album else None
 
 
 def _keys(artist: str, title: str, spotify_id: str | None, release_group: str | None) -> set[str]:
@@ -147,15 +157,18 @@ def _load_groups(session: Session) -> list[_Group]:
     for album in session.scalars(select(Album)):
         for key in _keys(album.artist, album.title, album.spotify_id, album.mb_releasegroup_id):
             albums[key].append(album)
-    library: set[str] = set()
+    library: dict[str, str | None] = {}
     for artist, title, release_group in session.execute(
         select(BeetsAlbumCache.artist, BeetsAlbumCache.title, BeetsAlbumCache.mb_releasegroup_id)
     ):
-        library |= _keys(artist, title, None, release_group)
+        for key in _keys(artist, title, None, release_group):
+            library[key] = library.get(key) or release_group
     for group in groups:
         found = [a for key in group.keys for a in albums.get(key, [])]
         group.album = max(found, key=lambda a: (_PRIORITY.index(a.state), a.id), default=None)
-        group.in_library = not group.keys.isdisjoint(library)
+        in_library = group.keys & library.keys()
+        group.in_library = bool(in_library)
+        group.library_release_group = next((r for k in in_library if (r := library[k])), None)
     return groups
 
 
@@ -209,10 +222,11 @@ class AlbumListService:
             title=first.title,
             year=spotify.get("release_year"),
             art_url=spotify.get("art_url"),
-            spotify_id=spotify.get("spotify_id") or (album.spotify_id if album else None),
-            mb_releasegroup_id=group.release_group or (album.mb_releasegroup_id if album else None),
+            spotify_id=group.spotify_id,
+            mb_releasegroup_id=group.release_group,
             state=state,
-            matched=all(i.matched_at for i in group.items),
+            matched=all(i.matched_at for i in group.items)
+            or bool(group.spotify_id and group.release_group),
             suggestion=Suggestion(**near) if near and not spotify else None,
             lists=[EntryView(i.list_id, i.position) for i in group.items],
         )
@@ -343,30 +357,37 @@ class AlbumListService:
             )
 
     def match_pending(self) -> None:
-        """Match everything unmatched. Runs after the response, as MusicBrainz allows one call a
-        second. A second caller waits its turn, then picks up whatever is left."""
+        """Match everything unmatched. Runs after the response, and again with the worker's
+        reconcile. A second caller waits its turn, then picks up whatever is left.
+
+        Everything quick comes first, so slow or failing MusicBrainz holds up nothing else."""
         with self._matching:
             self._error = None
-            tried: set[int] = set()
+            tried: list[int] = []
+            try:
+                while item := self._next(tried):
+                    tried.append(item.id)
+                    self._match_known_and_spotify(item)
+            except ReauthRequired:
+                self._error = "Spotify needs reconnecting."
+                return
+            except httpx.HTTPError:
+                log.warning("album list matching stopped: Spotify unavailable", exc_info=True)
+                self._error = "Spotify is not responding."
+                return
             failures = 0
-            while item := self._next(tried):
-                tried.add(item.id)
+            for item_id in tried:
                 try:
-                    done = self._match(item)
-                except ReauthRequired:
-                    self._error = "Spotify needs reconnecting."
-                    return
+                    self._match_musicbrainz(item_id)
+                    failures = 0
                 except httpx.HTTPError:
-                    log.warning("album list matching stopped: Spotify unavailable", exc_info=True)
-                    self._error = "Spotify is not responding."
-                    return
-                failures = 0 if done else failures + 1
-                if not done:
+                    log.warning("album list: MusicBrainz lookup failed", exc_info=True)
                     self._error = "MusicBrainz is not responding."
-                if failures == _MUSICBRAINZ_FAILURES:
-                    return
+                    failures += 1
+                    if failures == _MUSICBRAINZ_FAILURES:
+                        return
 
-    def _next(self, tried: set[int]) -> AlbumListItem | None:
+    def _next(self, tried: list[int]) -> AlbumListItem | None:
         with self.session_factory() as session:
             return session.scalar(
                 select(AlbumListItem)
@@ -375,64 +396,70 @@ class AlbumListService:
                 .limit(1)
             )
 
-    def _match(self, item: AlbumListItem) -> bool:
-        """Returns False if MusicBrainz failed, which leaves the item to be retried."""
-        key = album_key(item.artist, item.title)
+    def _known(self, item_id: int) -> tuple[dict[str, Any] | None, str | None, str | None]:
+        """The Spotify details, Spotify id and release group MCM already has for this album."""
         with self.session_factory() as session:
-            for other in session.scalars(
-                select(AlbumListItem).where(AlbumListItem.matched_at.is_not(None))
-            ):
-                if album_key(other.artist, other.title) == key:
-                    self._store(
-                        item, other.spotify, other.mb_releasegroup_id, other.suggestion, True
-                    )
-                    return True
-        spotify = item.spotify
+            group = _find(session, item_id)
+            if group is None:
+                return None, None, None
+            return group.spotify, group.spotify_id, group.release_group
+
+    def _match_known_and_spotify(self, item: AlbumListItem) -> None:
+        spotify, spotify_id, _ = self._known(item.id)
         suggestion: dict[str, str] | None = None
         if spotify is None:
             token = self.tokens.valid_access_token()
-            match, near = match_album(
-                item.artist,
-                item.title,
-                self.api.search_albums(token, f"{item.artist} {item.title}"),
-            )
-            if match:
-                # Search results leave out the barcode, the surest route to MusicBrainz.
-                full = asdict(self.api.album(token, match.spotify_id))
-                spotify = {k: v for k, v in full.items() if k != "added_at"}
-            elif near:
-                suggestion = {"artist": near.artist, "title": near.title}
-        release_group = item.mb_releasegroup_id
-        done = True
-        if release_group is None:
-            found = spotify or {}
-            try:
-                release_group = self.resolver.resolve(
-                    upc=found.get("upc"),
-                    isrcs=[],
-                    artist=found.get("artist") or item.artist,
-                    title=found.get("title") or item.title,
+            match = self._linked_album(token, spotify_id, item) if spotify_id else None
+            if match is None:
+                match, near = match_album(
+                    item.artist,
+                    item.title,
+                    self.api.search_albums(token, f"{item.artist} {item.title}"),
                 )
-            except httpx.HTTPError:
-                log.warning("album list: MusicBrainz lookup failed", exc_info=True)
-                done = False
-        self._store(item, spotify, release_group, suggestion, done)
-        return done
+                if match:
+                    # Search results leave out the barcode, the surest route to MusicBrainz.
+                    match = self.api.album(token, match.spotify_id)
+                elif near:
+                    suggestion = {"artist": near.artist, "title": near.title}
+            if match:
+                spotify = {k: v for k, v in asdict(match).items() if k != "added_at"}
+        self._store(item, spotify=spotify, suggestion=suggestion)
+        # The Spotify match may itself have identified an album MCM knows.
+        if release_group := self._known(item.id)[2]:
+            self._store(item, mb_releasegroup_id=release_group, matched_at=datetime.now(UTC))
 
-    def _store(
-        self,
-        item: AlbumListItem,
-        spotify: dict[str, Any] | None,
-        release_group: str | None,
-        suggestion: dict[str, str] | None,
-        done: bool,
-    ) -> None:
+    def _linked_album(self, token: str, spotify_id: str, item: AlbumListItem) -> SavedAlbum | None:
+        """The Spotify album MCM already links, if it is the right one. Some links are an
+        unchecked top search result."""
+        try:
+            linked = self.api.album(token, spotify_id)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None  # withdrawn from Spotify
+            raise
+        return match_album(item.artist, item.title, [linked])[0]
+
+    def _match_musicbrainz(self, item_id: int) -> None:
+        with self.session_factory() as session:
+            item = session.get(AlbumListItem, item_id)
+        if item is None or item.matched_at is not None:
+            return
+        release_group = self._known(item.id)[2]  # another list's copy may have just matched
+        if release_group is None:
+            found = item.spotify or {}
+            release_group = self.resolver.resolve(
+                upc=found.get("upc"),
+                isrcs=[],
+                artist=found.get("artist") or item.artist,
+                title=found.get("title") or item.title,
+            )
+        self._store(item, mb_releasegroup_id=release_group, matched_at=datetime.now(UTC))
+
+    def _store(self, item: AlbumListItem, **found: Any) -> None:
         with self.session_factory.begin() as session:
             row = session.get(AlbumListItem, item.id, with_for_update=True)
             # Removed or renamed while it was being looked up.
             if row is None or (row.artist, row.title) != (item.artist, item.title):
                 return
-            row.spotify = spotify
-            row.mb_releasegroup_id = release_group
-            row.suggestion = suggestion
-            row.matched_at = datetime.now(UTC) if done else None
+            for name, value in found.items():
+                setattr(row, name, value)
