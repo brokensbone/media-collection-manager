@@ -99,7 +99,12 @@ class NavidromeSyncService:
         except Exception:
             log.exception("Could not read Navidrome's songs")
             index_error = "Unexpected error. Check the MCM log"
-        return [self._sync(client, playlist_id, index, index_error) for playlist_id in ids]
+        results = []
+        for playlist_id in ids:
+            result = self._sync(client, playlist_id, index, index_error)
+            if result is not None:
+                results.append(result)
+        return results
 
     def _sync(
         self,
@@ -107,10 +112,13 @@ class NavidromeSyncService:
         playlist_id: int,
         index: dict[str, set[str]] | None,
         index_error: str,
-    ) -> SyncResult:
+    ) -> SyncResult | None:
         with self._sf() as session:
             playlist = session.get_one(Playlist, playlist_id)
-            row = session.get_one(PlaylistNavidromeSync, playlist_id)
+            row = session.get_one(PlaylistNavidromeSync, playlist_id, with_for_update=True)
+            # Selection may have changed while this playlist waited in the batch.
+            if not row.enabled:
+                return None
             # Read before the tracks: an edit from here on leaves the playlist dirty.
             name, edit, remote_id = playlist.name, playlist.edited_at, row.remote_playlist_id
             row.last_attempt_at = datetime.now(UTC)
