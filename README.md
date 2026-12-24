@@ -231,9 +231,11 @@ London time. A late load preserves a nonempty MPD queue. Playback can catch up b
 per line, numbered or not (`Artist: Title` also works if no line uses a dash). A list with a
 line MCM cannot read is refused with that line named, so no album goes missing quietly.
 
-After saving, the API matches each album to Spotify, then MusicBrainz, at MusicBrainz's one
-request a second. A Spotify match needs the same artist and title. Anything close is offered
-as a suggestion, never accepted. If the API restarts midway, **Try again** picks up the rest.
+After saving, the API first reuses anything MCM already knows about an album, then searches
+Spotify, then asks MusicBrainz at its one request a second. A MusicBrainz outage holds up only
+that last step. The worker's reconcile finishes whatever is left, and **Try again** does so
+straight away. A Spotify match needs the same artist and title. Anything close is offered as a
+suggestion, never accepted.
 
 Two entries are the same album if they share a Spotify album, a release group, or an artist
 and title. It then appears once, naming every list it is on. Verdicts live on the ordinary

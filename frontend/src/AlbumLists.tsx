@@ -172,7 +172,9 @@ export function AlbumLists({
 			!a.mb_releasegroup_id && "MusicBrainz",
 		].filter(Boolean);
 		const missing = !a.matched
-			? "Not matched yet"
+			? a.spotify_id
+				? "Waiting for MusicBrainz"
+				: "Not matched yet"
 			: absent.length > 0 && `Not found on ${absent.join(" or ")}`;
 		return (
 			<li key={a.item_id}>
@@ -331,7 +333,7 @@ export function AlbumLists({
 			) : (
 				(unmatched > 0 || data.error) && (
 					<p role="status">
-						{data.error} {unmatched} not matched yet.{" "}
+						{data.error} {unmatched} not matched yet. MCM retries every hour.{" "}
 						<button
 							type="button"
 							className="linklike"

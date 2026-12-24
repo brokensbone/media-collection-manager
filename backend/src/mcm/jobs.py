@@ -16,6 +16,7 @@ from .collection_health import audio_summaries, inspect_library
 from .config import Settings
 from .db import make_engine, make_session_factory
 from .factories import (
+    build_album_list_service,
     build_alerts_service,
     build_artist_watch_service,
     build_auth_service,
@@ -112,6 +113,8 @@ def reconcile_once(settings: Settings | None = None) -> None:
         reconciled = build_ownership_reconciler(settings, session_factory).reconcile()
         build_alerts_service(settings, session_factory).owned(reconciled.newly_owned)
         _refresh_library_cache(settings, session_factory)  # keep the API's catalogue cache current
+        # Finish any album lists that MusicBrainz was too busy for.
+        build_album_list_service(settings, session_factory).match_pending()
         log.info(
             "reconcile: resolved=%s unresolved=%s paused=%s newly_owned=%s",
             resolution.resolved,

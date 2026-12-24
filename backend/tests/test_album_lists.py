@@ -33,7 +33,11 @@ class Catalogue:
         return list(self.albums)
 
     def album(self, access_token: str, album_id: str) -> SavedAlbum:
-        return replace(next(a for a in self.albums if a.spotify_id == album_id), upc="123")
+        for album in self.albums:
+            if album.spotify_id == album_id:
+                return replace(album, upc="123")
+        request = httpx.Request("GET", f"http://spotify/albums/{album_id}")
+        raise httpx.HTTPStatusError("gone", request=request, response=httpx.Response(404))
 
 
 def make(
@@ -268,3 +272,46 @@ def test_pairs_are_stored_as_given(clean_album_tables: sessionmaker[Session]) ->
     assert [(a["artist"], a["title"]) for a in listed] == [*pairs[:2], ("Various Artists", "Dub")]
     for bad in ([], [{"artist": " ", "title": "B"}]):
         assert client.post("/album-lists", json={"title": "L", "albums": bad}).status_code == 422
+
+
+def test_known_albums_reuse_mcms_match_and_musicbrainz_holds_up_nothing_else(
+    clean_album_tables: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sf = clean_album_tables
+    with sf.begin() as session:
+        for artist, linked in (("Kim Gordon", "play-me"), ("Helen", "wrong")):
+            session.add(
+                Album(
+                    artist=artist,
+                    title="LP",
+                    spotify_id=linked,
+                    mb_releasegroup_id=f"rg-{artist}",
+                    state=AlbumState.saved,
+                    provenance=Provenance.spotify_save,
+                )
+            )
+    BeetsCatalogCache(sf).replace([BeetsAlbum("1", "Owned", "LP", "rg-owned")])
+    names = ["Kim Gordon", "Helen", "Owned", "A", "B", "C", "D"]
+    client, service, api = make(
+        sf,
+        spotify("play-me", "Kim Gordon", "LP"),
+        spotify("wrong", "Somebody", "Else"),
+        *(spotify(f"id-{n}", n, "LP") for n in names[1:]),
+    )
+    asked: list[str] = []
+
+    def down(*, artist: str, **_: object) -> None:
+        asked.append(artist)
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(service.resolver, "resolve", down)
+    add(client, "List", "\n".join(f"{n} - LP" for n in names))
+    body = client.get("/album-lists").json()
+    albums = {a["artist"]: a for a in body["albums"]}
+    assert body["error"] == "MusicBrainz is not responding."
+    assert asked == ["A", "B", "C"]
+    assert [n for n in names if albums[n]["matched"]] == ["Kim Gordon", "Helen", "Owned"]
+    assert all(albums[n]["spotify_id"] for n in names)
+    assert albums["Helen"]["spotify_id"] == "id-Helen"  # not the wrong album MCM had linked
+    assert albums["Owned"]["mb_releasegroup_id"] == "rg-owned"
+    assert not [q for q in api.searches if "Kim" in q]
