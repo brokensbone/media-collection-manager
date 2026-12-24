@@ -197,7 +197,7 @@ export function Transmission() {
 			/>
 			<div className="transmission-page">
 				<div className="tools-cards">
-					<section className="card">
+					<section className="card connection-card">
 						<h2>Connection</h2>
 						<p className="card-hint">
 							Check the app can reach Transmission's RPC API and SSH to the
