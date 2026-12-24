@@ -17,7 +17,7 @@ import {
 	type Tone,
 } from "./ui";
 
-type State = "new" | "saved" | "wanted" | "owned" | "dismissed";
+type State = "undecided" | "saved" | "wanted" | "owned" | "dismissed";
 type List = {
 	id: number;
 	title: string;
@@ -33,7 +33,6 @@ type Album = {
 	spotify_id: string | null;
 	mb_releasegroup_id: string | null;
 	state: State;
-	tracks_played: number;
 	matched: boolean;
 	suggestion: { artist: string; title: string } | null;
 	lists: { list_id: number; position: number }[];
@@ -44,17 +43,16 @@ type Data = {
 	lists: List[];
 	albums: Album[];
 };
-type View = "all" | "unheard" | "played" | "dismissed" | "kept";
+type View = "all" | "undecided" | "dismissed" | "kept";
 
 const VIEWS: { value: View; label: string }[] = [
 	{ value: "all", label: "All" },
-	{ value: "unheard", label: "Not listened" },
-	{ value: "played", label: "Played" },
+	{ value: "undecided", label: "Undecided" },
 	{ value: "dismissed", label: "Not interested" },
 	{ value: "kept", label: "Kept" },
 ];
 const STATUS: Record<State, { label: string; tone: Tone }> = {
-	new: { label: "Not listened", tone: "muted" },
+	undecided: { label: "Undecided", tone: "muted" },
 	saved: { label: "Saved on Spotify", tone: "info" },
 	wanted: { label: "In Acquire", tone: "info" },
 	owned: { label: "Owned", tone: "ok" },
@@ -62,9 +60,7 @@ const STATUS: Record<State, { label: string; tone: Tone }> = {
 };
 
 function viewOf(a: Album): View {
-	if (a.state === "dismissed") return "dismissed";
-	if (a.state !== "new") return "kept";
-	return a.tracks_played ? "played" : "unheard";
+	return a.state === "undecided" || a.state === "dismissed" ? a.state : "kept";
 }
 
 // Actions answer with no body, or with a reason worth showing.
@@ -188,11 +184,7 @@ export function AlbumLists({
 					)}
 					<div>
 						<strong>{a.artist}</strong> — {a.title}
-						<StatusBadge tone={status.tone}>
-							{a.state === "new" && a.tracks_played
-								? `${a.tracks_played} ${a.tracks_played === 1 ? "track" : "tracks"} played`
-								: status.label}
-						</StatusBadge>
+						<StatusBadge tone={status.tone}>{status.label}</StatusBadge>
 						<div className="pill-row list-meta">
 							{a.year && <span>{a.year}</span>}
 							<ServiceLinks

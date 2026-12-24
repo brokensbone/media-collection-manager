@@ -22,8 +22,7 @@ const album = {
 	art_url: null,
 	spotify_id: "kin",
 	mb_releasegroup_id: "rg",
-	state: "new",
-	tracks_played: 0,
+	state: "undecided",
 	matched: true,
 	suggestion: null,
 	lists: [
@@ -44,7 +43,7 @@ const data = {
 			item_id: 2,
 			artist: "AX",
 			title: "Vulcanalia",
-			tracks_played: 3,
+			state: "wanted",
 			lists: [{ list_id: 1, position: 1 }],
 		},
 		album,
@@ -82,15 +81,15 @@ it("puts albums on several lists first, and names the other lists", async () => 
 	expect(titles()).toEqual(["AX", "KMRU", "Godflesh"]);
 });
 
-it("separates not listened, played and not interested", async () => {
+it("separates undecided, not interested and kept", async () => {
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async () => ok(data)),
 	);
 	render(<AlbumLists onChange={vi.fn()} />);
 	const views = {
-		"Not listened": "KMRU",
-		Played: "AX",
+		Undecided: "KMRU",
+		Kept: "AX",
 		"Not interested": "Godflesh",
 	};
 	for (const [label, artist] of Object.entries(views)) {

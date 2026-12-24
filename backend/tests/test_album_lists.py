@@ -1,5 +1,4 @@
 from dataclasses import replace
-from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -7,7 +6,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
-from mcm.adapters.album_repo import AlbumRepo
 from mcm.adapters.beets import BeetsAlbum
 from mcm.adapters.beets_cache import BeetsCatalogCache
 from mcm.adapters.event_log import WorkerEventLog
@@ -15,7 +13,7 @@ from mcm.album_lists import AlbumListService
 from mcm.app import create_app
 from mcm.config import Settings
 from mcm.domain.album_lists import UnreadableLines, album_key, match_album, parse_albums
-from mcm.models import Album, AlbumState, PlayHistory, Provenance
+from mcm.models import Album, AlbumState, Provenance
 from mcm.ports.spotify_api import SavedAlbum
 
 from .fakes import StubMusicBrainzResolver, StubTokens
@@ -47,7 +45,6 @@ def make(
     api = Catalogue(*albums)
     service = AlbumListService(
         session_factory=sf,
-        repo=AlbumRepo(sf),
         api=api,
         tokens=tokens or StubTokens(),
         resolver=StubMusicBrainzResolver(release_groups),
@@ -135,14 +132,14 @@ def test_same_album_on_two_lists_is_one_album_with_one_verdict(
     assert len(body["albums"]) == 2
     for album in body["albums"]:
         assert {e["list_id"] for e in album["lists"]} == {bug, fork}
-        assert album["state"] == "new" and album["matched"]
+        assert album["state"] == "undecided" and album["matched"]
     assert len([q for q in api.searches if "KMRU" in q]) == 1
 
     kin = next(a for a in body["albums"] if a["title"] == "Kin")
     assert client.post(f"/album-lists/albums/{kin['item_id']}/dismiss").status_code == 204
     assert client.delete(f"/album-lists/{bug}").status_code == 204
     states = {a["title"]: a["state"] for a in client.get("/album-lists").json()["albums"]}
-    assert states == {"Kin": "dismissed", "I Guess U Had To Be There": "new"}
+    assert states == {"Kin": "dismissed", "I Guess U Had To Be There": "undecided"}
 
 
 def test_undecided_albums_stay_out_of_mcm_and_verdicts_can_be_undone(
@@ -185,14 +182,6 @@ def test_known_albums_show_their_state_and_undo_returns_them_to_it(
             session.add(
                 Album(artist=artist, title="LP", spotify_id=artist, state=state, provenance=source)
             )
-        for track in ("t1", "t2"):
-            session.add(
-                PlayHistory(
-                    spotify_track_id=track,
-                    spotify_album_id="Suggested",
-                    played_at=datetime.now(UTC),
-                )
-            )
     BeetsCatalogCache(sf).replace([BeetsAlbum("1", "Owned", "LP", None)])
     client, _, _ = make(sf)
     add(client, "List", "Saved - LP\nSuggested - LP\nOwned - LP")
@@ -200,10 +189,9 @@ def test_known_albums_show_their_state_and_undo_returns_them_to_it(
     def states() -> dict[str, str]:
         return {a["artist"]: a["state"] for a in client.get("/album-lists").json()["albums"]}
 
-    before = {"Saved": "saved", "Suggested": "new", "Owned": "owned"}
+    before = {"Saved": "saved", "Suggested": "undecided", "Owned": "owned"}
     assert states() == before
     albums = {a["artist"]: a for a in client.get("/album-lists").json()["albums"]}
-    assert albums["Suggested"]["tracks_played"] == 2
     for artist in ("Saved", "Suggested"):
         url = f"/album-lists/albums/{albums[artist]['item_id']}"
         assert client.post(f"{url}/dismiss").status_code == 204

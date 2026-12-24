@@ -17,7 +17,6 @@ import httpx
 from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from .adapters.album_repo import AlbumRepo
 from .domain.album_lists import album_key, distinct_albums, match_album, parse_albums
 from .models import Album, AlbumList, AlbumListItem, AlbumState, BeetsAlbumCache, Provenance
 from .ports.events import EventSink
@@ -73,8 +72,7 @@ class ListedAlbum:
     art_url: str | None
     spotify_id: str | None
     mb_releasegroup_id: str | None
-    state: str  # new, saved, wanted, owned or dismissed
-    tracks_played: int
+    state: str  # undecided, saved, wanted, owned or dismissed
     matched: bool
     suggestion: Suggestion | None
     lists: list[EntryView]
@@ -173,7 +171,6 @@ def _find(session: Session, item_id: int) -> _Group | None:
 @dataclass
 class AlbumListService:
     session_factory: sessionmaker[Session]
-    repo: AlbumRepo
     api: SpotifyAlbumLookup
     tokens: AccessTokenProvider
     resolver: MusicBrainzResolver
@@ -182,7 +179,6 @@ class AlbumListService:
     _error: str | None = None
 
     def view(self) -> AlbumLists:
-        plays = self.repo.play_stats_by_album()
         with self.session_factory() as session:
             counts = dict(
                 session.execute(
@@ -193,20 +189,17 @@ class AlbumListService:
                 ListView(row.id, row.title, row.source_url, counts.get(row.id, 0))
                 for row in session.scalars(select(AlbumList).order_by(AlbumList.id.desc()))
             ]
-            albums = [self._view(group, plays) for group in _load_groups(session)]
+            albums = [self._view(group) for group in _load_groups(session)]
         return AlbumLists(self._matching.locked(), self._error, lists, albums)
 
     @staticmethod
-    def _view(group: _Group, plays: dict[str, Any]) -> ListedAlbum:
+    def _view(group: _Group) -> ListedAlbum:
         first, album = group.items[0], group.album
         spotify = group.spotify or {}
-        ids = {i.spotify["spotify_id"] for i in group.items if i.spotify}
-        if album and album.spotify_id:
-            ids.add(album.spotify_id)
         if group.owned:
             state = "owned"
         elif album is None or album.state == AlbumState.suggested:
-            state = "new"
+            state = "undecided"
         else:
             state = album.state.value
         near = next((i.suggestion for i in group.items if i.suggestion), None)
@@ -219,7 +212,6 @@ class AlbumListService:
             spotify_id=spotify.get("spotify_id") or (album.spotify_id if album else None),
             mb_releasegroup_id=group.release_group or (album.mb_releasegroup_id if album else None),
             state=state,
-            tracks_played=max((plays[i].distinct_tracks for i in ids if i in plays), default=0),
             matched=all(i.matched_at for i in group.items),
             suggestion=Suggestion(**near) if near and not spotify else None,
             lists=[EntryView(i.list_id, i.position) for i in group.items],

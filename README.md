@@ -239,7 +239,6 @@ Two entries are the same album if they share a Spotify album, a release group, o
 and title. It then appears once, naming every list it is on. Verdicts live on the ordinary
 `album` row, created only when there is one, so they are shared by every list and by the
 other worklists, and undecided albums appear nowhere else. Nothing here writes to Spotify.
-"Played" comes from MCM's own Spotify play history.
 
 - `GET /album-lists` returns the lists and their distinct albums.
 - `POST /album-lists` with `title`, optional `source_url`, and `albums`: either the pasted text or

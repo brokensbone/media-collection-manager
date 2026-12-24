@@ -120,7 +120,6 @@ def build_album_list_service(
 ) -> AlbumListService:
     return AlbumListService(
         session_factory=session_factory,
-        repo=AlbumRepo(session_factory),
         api=HttpxSpotifyApiClient(
             settings.spotify_api_url, settings.art_target_px, settings.spotify_market
         ),
