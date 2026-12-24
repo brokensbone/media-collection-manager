@@ -282,11 +282,13 @@
 }
 
 @media (max-width: 719.98px) {
-	/* On a phone the list comes first; the setup cards are occasional tools. */
+	/* On a phone, uploading stays above the (long, unpaged) list; the connection
+	   check is an occasional tool, so it goes below. */
 	.tools-cards {
+		display: contents;
+	}
+	.tools-cards .connection-card {
 		order: 2;
-		grid-template-columns: 1fr;
-		gap: var(--s3);
 		margin-top: var(--s5);
 	}
 	table.torrents tr {
