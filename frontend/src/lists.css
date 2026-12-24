@@ -36,3 +36,11 @@
 	background: var(--bg);
 	resize: vertical;
 }
+.list-meta {
+	flex-wrap: wrap;
+	column-gap: var(--s2);
+	margin: var(--s1) 0;
+}
+.list-meta .linklike {
+	font-size: var(--fs-meta);
+}

@@ -1,6 +1,7 @@
 """Read a pasted album list, and recognise the same album in different places."""
 
 import re
+from collections.abc import Iterable
 from difflib import SequenceMatcher
 
 from ..ports.spotify_api import SavedAlbum
@@ -44,25 +45,33 @@ def _unnumbered(lines: list[str]) -> list[str]:
     return result
 
 
+def distinct_albums(albums: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Each album once, in order, with every way of writing "various artists" made the same."""
+    found: dict[str, tuple[str, str]] = {}
+    for artist, title in albums:
+        if _fold(artist) in _VARIOUS:
+            artist = VARIOUS
+        found.setdefault(album_key(artist, title), (artist, title))
+    return list(found.values())
+
+
 def parse_albums(text: str) -> list[tuple[str, str]]:
     """One `Artist - Title` per line, optionally numbered. `Artist: Title` is read only when no
     line uses a dash. Raises on lines it cannot read instead of leaving albums out."""
     lines = [s for raw in text.splitlines() if (s := raw.strip().lstrip("•*").strip())]
     lines = _unnumbered(lines)
     separator = _DASH if any(_DASH.search(line) for line in lines) else _COLON
-    albums: dict[str, tuple[str, str]] = {}
+    albums = []
     unreadable = []
     for line in lines:
         artist, *rest = (p.strip().strip(_QUOTES).strip() for p in separator.split(line, 1))
         if not artist or not rest or not rest[0]:
             unreadable.append(line)
             continue
-        if _fold(artist) in _VARIOUS:
-            artist = VARIOUS
-        albums.setdefault(album_key(artist, rest[0]), (artist, rest[0]))
+        albums.append((artist, rest[0]))
     if unreadable:
         raise UnreadableLines(unreadable)
-    return list(albums.values())
+    return distinct_albums(albums)
 
 
 def match_album(

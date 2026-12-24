@@ -73,6 +73,10 @@ it("puts albums on several lists first, and names the other lists", async () => 
 	render(<AlbumLists onChange={vi.fn()} />);
 	await screen.findByText("On 2 lists: The Bug, Pitchfork");
 	expect(titles()).toEqual(["KMRU", "AX", "Godflesh"]);
+	const [spotify] = screen.getAllByRole("link", { name: "Open on Spotify" });
+	expect(spotify.getAttribute("href")).toBe(
+		"https://open.spotify.com/album/kin",
+	);
 	fireEvent.change(screen.getByLabelText("List"), { target: { value: "1" } });
 	await screen.findByText("Also on Pitchfork");
 	expect(titles()).toEqual(["AX", "KMRU", "Godflesh"]);

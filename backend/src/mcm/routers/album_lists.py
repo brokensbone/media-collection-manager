@@ -18,15 +18,16 @@ def _web_link(value: str | None) -> str | None:
     return value or None
 
 
+class AlbumName(BaseModel):
+    artist: Name
+    title: Name
+
+
 class NewList(BaseModel):
     title: Name
     source_url: Annotated[str | None, AfterValidator(_web_link)] = None
-    albums: str = Field(max_length=200_000)
-
-
-class Correction(BaseModel):
-    artist: Name
-    title: Name
+    # Pasted text, one `Artist - Title` per line, or ready-made pairs.
+    albums: Annotated[str, Field(max_length=200_000)] | list[AlbumName]
 
 
 def _service(request: Request) -> AlbumListService:
@@ -53,8 +54,11 @@ def album_lists(request: Request) -> AlbumLists:
 @router.post("", status_code=201)
 def add(body: NewList, request: Request, background: BackgroundTasks) -> dict[str, int]:
     service = _service(request)
+    albums = (
+        body.albums if isinstance(body.albums, str) else [(a.artist, a.title) for a in body.albums]
+    )
     try:
-        list_id = service.add(body.title, body.source_url, body.albums)
+        list_id = service.add(body.title, body.source_url, albums)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     background.add_task(service.match_pending)
@@ -74,7 +78,7 @@ def remove(list_id: int, request: Request) -> None:
 
 
 @router.put("/albums/{item_id}", status_code=202)
-def correct(item_id: int, body: Correction, request: Request, background: BackgroundTasks) -> None:
+def correct(item_id: int, body: AlbumName, request: Request, background: BackgroundTasks) -> None:
     service = _service(request)
     _found(service.correct(item_id, body.artist, body.title))
     background.add_task(service.match_pending)

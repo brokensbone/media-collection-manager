@@ -242,7 +242,8 @@ other worklists, and undecided albums appear nowhere else. Nothing here writes t
 "Played" comes from MCM's own Spotify play history.
 
 - `GET /album-lists` returns the lists and their distinct albums.
-- `POST /album-lists` with `title`, `albums` (the pasted text) and optional `source_url`.
+- `POST /album-lists` with `title`, optional `source_url`, and `albums`: either the pasted text or
+  `[{"artist": "KMRU", "title": "Kin"}]`. Agents should send pairs, which are never parsed.
 - `POST /album-lists/match` retries albums missing a match.
 - `POST /album-lists/albums/{item_id}/want`, `/dismiss` or `/undo`.
 - `PUT /album-lists/albums/{item_id}` with `artist` and `title` corrects a name.

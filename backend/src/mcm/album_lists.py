@@ -18,7 +18,7 @@ from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from .adapters.album_repo import AlbumRepo
-from .domain.album_lists import album_key, match_album, parse_albums
+from .domain.album_lists import album_key, distinct_albums, match_album, parse_albums
 from .models import Album, AlbumList, AlbumListItem, AlbumState, BeetsAlbumCache, Provenance
 from .ports.events import EventSink
 from .ports.musicbrainz import MusicBrainzResolver
@@ -225,10 +225,11 @@ class AlbumListService:
             lists=[EntryView(i.list_id, i.position) for i in group.items],
         )
 
-    def add(self, title: str, source_url: str | None, albums: str) -> int:
-        parsed = parse_albums(albums)
+    def add(self, title: str, source_url: str | None, albums: str | list[tuple[str, str]]) -> int:
+        """`albums` is pasted text, or artist and title pairs."""
+        parsed = parse_albums(albums) if isinstance(albums, str) else distinct_albums(albums)
         if not parsed:
-            raise ValueError("Paste at least one album")
+            raise ValueError("Give at least one album")
         with self.session_factory.begin() as session:
             row = AlbumList(title=title, source_url=source_url)
             session.add(row)

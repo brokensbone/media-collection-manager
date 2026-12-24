@@ -2,8 +2,9 @@ import "./pages-library.css";
 import { useEffect } from "react";
 import { Cover } from "./Cover";
 import { useHashParam } from "./hashState";
-import { LinkIcon, SpotifyIcon } from "./icons";
+import { LinkIcon } from "./icons";
 import { libraryState, useLibraryList } from "./Library";
+import { ServiceLinks } from "./ServiceLinks";
 import { FilterBox, PageHeader } from "./ui";
 
 // Owned is the beets library itself — everything you actually own — with Spotify overlaid where
@@ -97,30 +98,10 @@ export function Owned({
 								>
 									<LinkIcon size={13} />
 								</a>
-								{a.spotify_id ? (
-									<a
-										className="pill pill-sp"
-										href={`https://open.spotify.com/album/${a.spotify_id}`}
-										target="_blank"
-										rel="noopener noreferrer"
-										title="Open on Spotify"
-										aria-label="Open on Spotify"
-									>
-										<SpotifyIcon size={13} />
-									</a>
-								) : null}
-								{a.mb_releasegroup_id ? (
-									<a
-										className="pill pill-mb"
-										href={`https://musicbrainz.org/release-group/${a.mb_releasegroup_id}`}
-										target="_blank"
-										rel="noopener noreferrer"
-										title="Open on MusicBrainz"
-										aria-label="Open on MusicBrainz"
-									>
-										MB
-									</a>
-								) : null}
+								<ServiceLinks
+									spotifyId={a.spotify_id}
+									releaseGroupId={a.mb_releasegroup_id}
+								/>
 							</div>
 						</td>
 					</tr>

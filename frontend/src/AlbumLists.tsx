@@ -5,6 +5,7 @@ import { fetchJson } from "./api";
 import { matchesQuery } from "./filter";
 import { setHashParams, useHashParam } from "./hashState";
 import { Modal } from "./Modal";
+import { ServiceLinks } from "./ServiceLinks";
 import {
 	EmptyState,
 	ErrorState,
@@ -170,6 +171,13 @@ export function AlbumLists({
 		const others = a.lists.filter((e) => e.list_id !== list?.id);
 		const path = `/albums/${a.item_id}`;
 		const near = a.suggestion;
+		const absent = [
+			!a.spotify_id && "Spotify",
+			!a.mb_releasegroup_id && "MusicBrainz",
+		].filter(Boolean);
+		const missing = !a.matched
+			? "Not matched yet"
+			: absent.length > 0 && `Not found on ${absent.join(" or ")}`;
 		return (
 			<li key={a.item_id}>
 				<div className="list-album">
@@ -185,48 +193,23 @@ export function AlbumLists({
 								? `${a.tracks_played} ${a.tracks_played === 1 ? "track" : "tracks"} played`
 								: status.label}
 						</StatusBadge>
-						<p>
-							{a.year && `${a.year} · `}
-							{a.spotify_id ? (
-								<a
-									href={`https://open.spotify.com/album/${a.spotify_id}`}
-									target="_blank"
-									rel="noreferrer"
-								>
-									Spotify ↗
-								</a>
-							) : a.matched ? (
-								"Not found on Spotify"
-							) : (
-								"Not matched yet"
-							)}
-							{a.mb_releasegroup_id ? (
-								<>
-									{" · "}
-									<a
-										href={`https://musicbrainz.org/release-group/${a.mb_releasegroup_id}`}
-										target="_blank"
-										rel="noreferrer"
-									>
-										MusicBrainz ↗
-									</a>
-								</>
-							) : (
-								a.matched && " · Not found on MusicBrainz"
-							)}
+						<div className="pill-row list-meta">
+							{a.year && <span>{a.year}</span>}
+							<ServiceLinks
+								spotifyId={a.spotify_id}
+								releaseGroupId={a.mb_releasegroup_id}
+							/>
+							{missing && <span>{missing}</span>}
 							{a.matched && !a.spotify_id && (
-								<>
-									{" · "}
-									<button
-										type="button"
-										className="linklike"
-										onClick={() => setRenaming(a)}
-									>
-										Fix name
-									</button>
-								</>
+								<button
+									type="button"
+									className="linklike"
+									onClick={() => setRenaming(a)}
+								>
+									Fix name
+								</button>
 							)}
-						</p>
+						</div>
 						{near && (
 							<p>
 								Did you mean {near.artist} — {near.title}?{" "}

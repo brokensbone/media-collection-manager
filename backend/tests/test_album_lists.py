@@ -268,3 +268,15 @@ def test_bad_lists_are_refused_with_a_reason(clean_album_tables: sessionmaker[Se
     link = {"title": "L", "albums": "A - B", "source_url": "javascript:alert(1)"}
     assert client.post(url, json=link).status_code == 422
     assert client.get(url).json()["lists"] == []
+
+
+def test_pairs_are_stored_as_given(clean_album_tables: sessionmaker[Session]) -> None:
+    client, _, _ = make(clean_album_tables)
+    # Every one of these would be misread, or refused, as pasted text.
+    pairs = [("1 - 800", "A - B"), ("Miles: Live", "Vault"), ("V/A", "Dub"), ("va", "DUB")]
+    albums = [{"artist": artist, "title": title} for artist, title in pairs]
+    assert client.post("/album-lists", json={"title": "L", "albums": albums}).status_code == 201
+    listed = client.get("/album-lists").json()["albums"]
+    assert [(a["artist"], a["title"]) for a in listed] == [*pairs[:2], ("Various Artists", "Dub")]
+    for bad in ([], [{"artist": " ", "title": "B"}]):
+        assert client.post("/album-lists", json={"title": "L", "albums": bad}).status_code == 422
