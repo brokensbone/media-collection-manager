@@ -120,12 +120,20 @@ class SpotifySyncService:
     def sync_dirty(self, only: int | None = None) -> list[SyncResult]:
         with self._sf() as session:
             ids = dirty_playlists(session, PlaylistSpotifySync, only)
-        return [self._sync(playlist_id) for playlist_id in ids]
+        results = []
+        for playlist_id in ids:
+            result = self._sync(playlist_id)
+            if result is not None:
+                results.append(result)
+        return results
 
-    def _sync(self, playlist_id: int) -> SyncResult:
+    def _sync(self, playlist_id: int) -> SyncResult | None:
         with self._sf() as session:
             playlist = session.get_one(Playlist, playlist_id)
-            row = session.get_one(PlaylistSpotifySync, playlist_id)
+            row = session.get_one(PlaylistSpotifySync, playlist_id, with_for_update=True)
+            # Selection may have changed while this playlist waited in the batch.
+            if not row.enabled:
+                return None
             # Read before the tracks and corrections, to notice either changing from here on.
             name, edit, corrected_at = playlist.name, playlist.edited_at, row.corrected_at
             remote_id = row.remote_playlist_id

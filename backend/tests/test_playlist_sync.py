@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from mcm import jobs
 from mcm.adapters.album_repo import AlbumRepo
 from mcm.adapters.event_log import WorkerEventLog
+from mcm.adapters.navidrome import NavidromeClient
 from mcm.app import create_app
 from mcm.config import Settings
 from mcm.navidrome_sync import NavidromeSyncService
@@ -16,6 +17,7 @@ from mcm.playlist_sync import PlaylistSyncService, SyncResult
 from mcm.spotify_sync import SpotifyDestinationService
 
 from .test_navidrome import DAY, Server
+from .test_spotify_sync import DAY as SPOTIFY_DAY
 from .test_spotify_sync import World, world  # noqa: F401
 
 SYNC_ALL = "/radio/playlists/sync"
@@ -95,6 +97,37 @@ def test_one_day_can_be_synced_alone(both: Both) -> None:
     assert both.sync(f"/radio/schedules/{DAY}/sync") == [("spotify", "synced")]
     assert both.spotify.status()["status"] == "dirty"
     assert both.api.post("/radio/schedules/2026-01-01/sync").status_code == 404
+
+
+def test_navidrome_opt_out_during_library_scan(both: Both, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = f"/radio/schedules/{DAY}/navidrome"
+    both.enable(DAY, "navidrome")
+    song_index = NavidromeClient.song_index
+
+    def scan(client: NavidromeClient) -> dict[str, set[str]]:
+        assert both.api.put(path, json={"enabled": False}).status_code == 202
+        return song_index(client)
+
+    monkeypatch.setattr(NavidromeClient, "song_index", scan)
+    assert both.sync() == []
+    assert not both.server.exists
+    assert both.api.get(path).json()["last_attempt_at"] is None
+
+
+def test_spotify_opt_out_while_another_playlist_syncs(both: Both) -> None:
+    path = f"/radio/schedules/{DAY}/spotify"
+    # The Spotify fixture creates SPOTIFY_DAY first, so its playlist runs first.
+    both.enable(SPOTIFY_DAY, "spotify")
+    both.enable(DAY, "spotify")
+
+    def disable_queued_playlist() -> None:
+        both.spotify.spotify.during_search = lambda: None
+        assert both.api.put(path, json={"enabled": False}).status_code == 202
+
+    both.spotify.spotify.during_search = disable_queued_playlist
+    assert both.sync() == [("spotify", "synced")]
+    assert both.spotify.spotify.writes == 1
+    assert both.api.get(path).json()["last_attempt_at"] is None
 
 
 def test_runs_do_not_overlap(clean_album_tables: sessionmaker[Session]) -> None:
