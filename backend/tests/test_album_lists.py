@@ -9,11 +9,11 @@ from sqlalchemy.orm import Session, sessionmaker
 from mcm.adapters.beets import BeetsAlbum
 from mcm.adapters.beets_cache import BeetsCatalogCache
 from mcm.adapters.event_log import WorkerEventLog
-from mcm.album_lists import AlbumListService
+from mcm.album_lists import AlbumListService, _group
 from mcm.app import create_app
 from mcm.config import Settings
 from mcm.domain.album_lists import UnreadableLines, album_key, match_album, parse_albums
-from mcm.models import Album, AlbumState, Provenance
+from mcm.models import Album, AlbumListItem, AlbumState, Provenance
 from mcm.ports.spotify_api import SavedAlbum
 
 from .fakes import StubMusicBrainzResolver, StubTokens
@@ -117,6 +117,33 @@ def test_match_needs_the_artist_and_title_and_otherwise_only_suggests() -> None:
     assert match_album("Big Brave", "In Grief", [longer]) == (None, longer)
     unrelated = spotify("c", "BIG|BRAVE", "nature morte")
     assert match_album("Big Brave", "In Grief", [unrelated]) == (None, None)
+
+
+def test_bridge_preserves_the_original_album_list_entry_order() -> None:
+    items = [
+        AlbumListItem(id=1, list_id=1, position=1, artist="Sebb Bash", title="Vault"),
+        AlbumListItem(
+            id=2,
+            list_id=2,
+            position=1,
+            artist="E L U C I D",
+            title="Vault",
+            spotify={"spotify_id": "vault"},
+        ),
+        AlbumListItem(id=3, list_id=3, position=2, artist="Sebb Bash", title="Vault"),
+        AlbumListItem(
+            id=4,
+            list_id=3,
+            position=3,
+            artist="Sebb Bash",
+            title="Vault",
+            spotify={"spotify_id": "vault"},
+        ),
+    ]
+
+    (group,) = _group(items)
+
+    assert [item.id for item in group.items] == [1, 2, 3, 4]
 
 
 # --- lists against real tables ---
