@@ -143,6 +143,9 @@ def _group(items: Iterable[AlbumListItem]) -> list[_Group]:
             del groups[id(other)]
         groups[id(group)] = group
         by_key.update(dict.fromkeys(group.keys, group))
+    # Merging by key can interleave entries. The first listed entry represents the album.
+    for group in groups.values():
+        group.items.sort(key=lambda item: (item.list_id, item.position))
     return list(groups.values())
 
 
