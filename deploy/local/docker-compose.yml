@@ -28,7 +28,7 @@ x-app: &app
     - beetsdata:/beets
     - ./beets/config.yaml:/beets/config.yaml:ro  # config lives in BEETSDIR
     - ./watchdir:/watchdir  # host ./watchdir <-> container /watchdir
-    - ~/.ssh/ucc:/keys/id:ro   # uncomment to give rsync a key for the seedbox (§12)
+    # - ${MCM_SSH_KEY:?set MCM_SSH_KEY to the seedbox key path}:/keys/id:ro
 
 services:
   postgres:
