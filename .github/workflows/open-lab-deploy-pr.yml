@@ -79,7 +79,7 @@ jobs:
         working-directory: lab
         run: |
           nix flake lock \
-            --override-input media-collection-manager github:brokensbone/media-collection-manager/${{ steps.target.outputs.sha }} \
+            --override-input media-collection-manager "github:${GITHUB_REPOSITORY}/${{ steps.target.outputs.sha }}" \
             --update-input media-collection-manager
 
       - name: Compose PR body
